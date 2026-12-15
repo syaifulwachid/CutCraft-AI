@@ -1,0 +1,37 @@
+@import "tailwindcss";
+
+@layer base {
+  * {
+    box-sizing: border-box;
+  }
+
+  ::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: #0e1118;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: #272d3d;
+    border-radius: 999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: #3b445e;
+  }
+}
+
+.studio-panel {
+  background: linear-gradient(180deg, #121621 0%, #0e1119 100%);
+  border-color: #1f2535;
+}
+
+.checkerboard-bg {
+  background-color: #090b10;
+  background-image:
+    radial-gradient(circle at 20% 20%, rgba(56, 189, 248, 0.06), transparent 45%),
+    radial-gradient(circle at 80% 80%, rgba(139, 92, 246, 0.07), transparent 45%);
+}

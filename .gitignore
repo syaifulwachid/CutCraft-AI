@@ -1,0 +1,29 @@
+# Dependencies & Build Outputs
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# Rust / Tauri build artifacts
+src-tauri/target/
+src-tauri/gen/
+
+# Bundled FFmpeg binaries (>100MB GitHub limit — download via scripts/setup-ffmpeg.ps1)
+src-tauri/bin/*.exe
+src-tauri/bin/*.dll
+!src-tauri/bin/.gitkeep
+
+# Python Sidecar cache & venv
+ai-sidecar/__pycache__/
+ai-sidecar/.venv/
+ai-sidecar/venv/
+*.pyc
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
+*.env
+.env*

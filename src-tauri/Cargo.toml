@@ -1,0 +1,32 @@
+[package]
+name = "cutcraft-ai"
+version = "0.1.0"
+description = "CutCraft AI — Offline AI-Native PC Video Editor & Screen Tutorial Maker by SWD Soft Developer"
+authors = ["Syaiful Wachid <syaiful.wachid@gmail.com>"]
+repository = "https://github.com/syaifulwachid/CutCraft-AI"
+homepage = "https://syaifulwachid.github.io/Production-Landing-Page-FTTH-Design-Planner-v3.6.9/#ekosistem"
+edition = "2021"
+
+[lib]
+name = "cutcraft_ai_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
+[dependencies]
+tauri = { version = "2", features = ["protocol-asset"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+reqwest = { version = "0.12", features = ["json", "rustls-tls"], default-features = false }
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "6"
+regex = "1"
+thiserror = "2"

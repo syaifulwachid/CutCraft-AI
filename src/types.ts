@@ -1,0 +1,356 @@
+export interface StyleGuide {
+  primaryColor: string;
+  accentColor: string;
+  textColor: string;
+  bgColor: string;
+  fontFamily: string;
+  pacingSeconds: number;
+}
+
+export interface CursorSample {
+  time: number;
+  x: number;
+  y: number;
+  clicked: boolean;
+  button: string;
+}
+
+export interface SuggestedZoomRegion {
+  startTime: number;
+  duration: number;
+  scale: number;
+  x: number;
+  y: number;
+  clickCount: number;
+}
+
+export interface CursorRecordingResult {
+  samples: CursorSample[];
+  suggestedZooms: SuggestedZoomRegion[];
+  totalClicks: number;
+}
+
+export interface CursorConfig {
+  enabled: boolean;
+  style: "macos" | "pointer" | "ring" | "spotlight";
+  scale: number;
+  smoothness: number;
+  clickRipple: boolean;
+  rippleColor: string;
+  followCursorOnZoom: boolean;
+}
+
+export interface MediaAsset {
+  id: string;
+  name: string;
+  path: string;
+  kind: "video" | "audio" | "image";
+  duration: number;
+  width: number;
+  height: number;
+  fps: number;
+  hasAudio: boolean;
+  waveform: number[];
+  cursorEvents?: CursorSample[];
+}
+
+export interface ZoomKeyframe {
+  id: string;
+  time: number; // relative to clip start (seconds)
+  scale: number; // 1.0 - 2.5
+  x: number; // 0.0 - 1.0
+  y: number; // 0.0 - 1.0
+}
+
+export interface CanvasFrame {
+  wallpaper: "none" | "midnight" | "aurora" | "sunset" | "emerald" | "obsidian" | "slate";
+  padding: number; // 0..0.14
+  borderRadius: number; // 0..28
+  shadow: boolean;
+}
+
+export type OverlayStyle =
+  | "title"
+  | "lower-third"
+  | "callout"
+  | "stat-counter"
+  | "step-list"
+  | "behind-subject"
+  | "highlight-box"
+  | "arrow"
+  | "keycap";
+
+export interface Clip {
+  id: string;
+  assetId: string | null;
+  name: string;
+  trackId: string;
+  kind: "video" | "audio" | "broll" | "overlay" | "zoom" | "sfx" | "bgm";
+  startTime: number;
+  sourceStart: number;
+  sourceEnd: number;
+  volume: number;
+  muted: boolean;
+  speed: number;
+  opacity: number;
+  rotoscopeEnabled: boolean;
+  gazeCorrectionEnabled: boolean;
+  overlayText: string | null;
+  overlaySubtitle: string | null;
+  overlayStyle: OverlayStyle | null;
+  overlayPosition: "center" | "bottom" | "top" | null;
+  overlayX?: number | null;
+  overlayY?: number | null;
+  overlayW?: number | null;
+  overlayH?: number | null;
+  overlayScale?: number | null;
+  overlayRotation?: number | null;
+  overlayColor?: string | null;
+  overlayFontSize?: number | null;
+  zoomScale?: number | null;
+  zoomX?: number | null;
+  zoomY?: number | null;
+  zoomEaseSec?: number | null;
+  zoomFollowCursor?: boolean | null;
+  color: string;
+  zoomKeyframes: ZoomKeyframe[];
+}
+
+export interface Track {
+  id: string;
+  name: string;
+  kind: "zoom" | "video" | "broll" | "overlay" | "audio" | "sfx" | "bgm";
+  muted: boolean;
+  locked: boolean;
+  visible: boolean;
+}
+
+export interface Marker {
+  id: string;
+  time: number;
+  label: string;
+  color: string;
+}
+
+export interface StoryboardCard {
+  id: string;
+  title: string;
+  description: string;
+  startTime: number;
+  duration: number;
+  kind: "b-roll" | "motion-graphic" | "sfx";
+  status: "pending" | "accepted" | "rejected";
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+  fps: number;
+  assets: MediaAsset[];
+  tracks: Track[];
+  clips: Clip[];
+  markers: Marker[];
+  storyboard: StoryboardCard[];
+  styleGuide: StyleGuide;
+  canvasFrame: CanvasFrame;
+  cursorConfig: CursorConfig;
+}
+
+export interface MediaProbeResult {
+  path: string;
+  name: string;
+  kind: "video" | "audio" | "image";
+  duration: number;
+  width: number;
+  height: number;
+  fps: number;
+  hasAudio: boolean;
+  codec: string;
+}
+
+export interface SilenceInterval {
+  start: number;
+  end: number;
+  duration: number;
+}
+
+export interface KeptSegment {
+  start: number;
+  end: number;
+  duration: number;
+}
+
+export interface RoughCutPreview {
+  originalDuration: number;
+  newDuration: number;
+  savedSeconds: number;
+  silencesRemoved: number;
+  silences: SilenceInterval[];
+  keptSegments: KeptSegment[];
+}
+
+export interface ReferenceStyleAnalysis {
+  sourceName: string;
+  duration: number;
+  width: number;
+  height: number;
+  fps: number;
+  sceneCuts: number;
+  avgShotSeconds: number;
+  pacingLabel: string;
+  primaryColor: string;
+  accentColor: string;
+  bgColor: string;
+  palette: string[];
+  summary: string;
+}
+
+export interface LocalBrollItem {
+  path: string;
+  name: string;
+  kind: "video" | "image";
+  sizeMb: number;
+  folder: string;
+}
+
+export interface StockBrollResult {
+  id: string;
+  title: string;
+  source: "pexels" | "pixabay";
+  thumbnailUrl: string;
+  downloadUrl: string;
+  duration: number;
+  width: number;
+  height: number;
+}
+
+export interface ModelItemStatus {
+  id: string;
+  name: string;
+  repo: string;
+  category: "vision" | "audio";
+  installed: boolean;
+  sizeLabel: string;
+  localPath: string;
+  description: string;
+  canOneClickDownload: boolean;
+}
+
+export interface SidecarEnvironmentStatus {
+  pythonFound: boolean;
+  pythonVersion: string;
+  onnxruntimeInstalled: boolean;
+  opencvInstalled: boolean;
+  sidecarScriptFound: boolean;
+  modelsDir: string;
+  models: ModelItemStatus[];
+}
+
+export interface AudioFeedbackMemory {
+  likedStyles: string[];
+  dislikedStyles: string[];
+  userNotes: string;
+}
+
+export interface VisionProcessResult {
+  outputPath: string;
+  engineUsed: string;
+  message: string;
+}
+
+export interface SystemCapabilities {
+  ffmpegFound: boolean;
+  ffmpegPath: string;
+  ffprobeFound: boolean;
+  qsvAvailable: boolean;
+  recommendedEncoder: string;
+}
+
+export interface ExportOptions {
+  format: "mp4" | "gif" | "webm";
+  width: number;
+  height: number;
+  fps: number;
+  quality: "ultra" | "high" | "balanced" | "web";
+  preferQsv: boolean;
+  includeAudio: boolean;
+  includeFrame: boolean;
+  rangeStart: number | null;
+  rangeEnd: number | null;
+}
+
+export interface ExportResult {
+  outputPath: string;
+  encoderUsed: string;
+  durationSeconds: number;
+  fileSizeMb: number;
+  message: string;
+}
+
+export type AiProvider = "ollama" | "anthropic" | "gemini" | "openai";
+
+export interface AiSettings {
+  provider: AiProvider;
+  ollamaUrl: string;
+  ollamaModel: string;
+  openaiApiKey: string;
+  openaiModel: string;
+  anthropicApiKey: string;
+  anthropicModel: string;
+  geminiApiKey: string;
+  geminiModel: string;
+  pexelsApiKey: string;
+  pixabayApiKey: string;
+}
+
+export interface OllamaStatus {
+  reachable: boolean;
+  models: string[];
+  error: string | null;
+}
+
+export interface EditorAction {
+  tool: string;
+  args: Record<string, unknown>;
+}
+
+export interface TokenUsage {
+  promptTokens: number;
+  completionTokens: number;
+  provider: string;
+  model: string;
+}
+
+export interface AiChatResponse {
+  reply: string;
+  actions: EditorAction[];
+  usage: TokenUsage;
+}
+
+export interface ChatMessageItem {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  actions?: EditorAction[];
+  usage?: TokenUsage;
+  timestamp: string;
+}
+
+export function getClipDuration(clip: Clip): number {
+  const spd = clip.speed <= 0.05 ? 1 : clip.speed;
+  return Math.max(0.05, clip.sourceEnd - clip.sourceStart) / spd;
+}
+
+export function getClipEndTime(clip: Clip): number {
+  return clip.startTime + getClipDuration(clip);
+}
+
+export function formatTimecode(sec: number): string {
+  const safe = Math.max(0, sec);
+  const mins = Math.floor(safe / 60);
+  const secs = Math.floor(safe % 60);
+  const tenths = Math.floor((safe % 1) * 10);
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}.${tenths}`;
+}

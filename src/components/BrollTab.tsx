@@ -1,0 +1,368 @@
+import React, { useEffect, useState } from "react";
+import {
+  Download,
+  Film,
+  FolderSearch,
+  Globe,
+  Image as ImageIcon,
+  Link2,
+  Loader2,
+  Plus,
+  Search,
+} from "lucide-react";
+import { useEditorStore } from "../store/useEditorStore";
+import {
+  downloadBroll,
+  downloadYtdlpClip,
+  pickFolder,
+  scanLocalBroll,
+  searchStockBroll,
+} from "../lib/tauriBridge";
+import type { LocalBrollItem, StockBrollResult } from "../types";
+
+interface BrollTabProps {
+  onInsertBrollFile: (filePath: string) => Promise<void>;
+  onOpenSettings: () => void;
+}
+
+export const BrollTab: React.FC<BrollTabProps> = ({ onInsertBrollFile, onOpenSettings }) => {
+  const { aiSettings, brollSearchQuery, setBrollSearchQuery, incrementLocalOps } = useEditorStore();
+
+  const [sourceMode, setSourceMode] = useState<"local" | "stock" | "ytdlp">("local");
+  const [localFolder, setLocalFolder] = useState("");
+  const [localItems, setLocalItems] = useState<LocalBrollItem[]>([]);
+  const [stockProvider, setStockProvider] = useState<"pexels" | "pixabay">("pexels");
+  const [stockItems, setStockItems] = useState<StockBrollResult[]>([]);
+  const [ytUrl, setYtUrl] = useState("");
+  const [ytStart, setYtStart] = useState("0");
+  const [ytEnd, setYtEnd] = useState("10");
+  const [loading, setLoading] = useState(false);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+
+  const handleChooseFolder = async () => {
+    const folder = await pickFolder("Pilih Folder B-Roll Lokal Anda");
+    if (!folder) return;
+    setLocalFolder(folder);
+    setLoading(true);
+    setMessage(null);
+    try {
+      const items = await scanLocalBroll(folder, brollSearchQuery);
+      setLocalItems(items);
+      incrementLocalOps(1);
+    } catch (err) {
+      setMessage(String(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleFilterLocal = async () => {
+    if (!localFolder) return;
+    setLoading(true);
+    try {
+      const items = await scanLocalBroll(localFolder, brollSearchQuery);
+      setLocalItems(items);
+    } catch (err) {
+      setMessage(String(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (sourceMode === "local" && localFolder) {
+      handleFilterLocal();
+    }
+  }, [brollSearchQuery]);
+
+  const handleStockSearch = async () => {
+    const q = brollSearchQuery.trim();
+    if (!q) return;
+    const key = stockProvider === "pexels" ? aiSettings.pexelsApiKey : aiSettings.pixabayApiKey;
+    if (!key) {
+      setMessage(
+        `API key gratis ${stockProvider.toUpperCase()} belum diisi. Klik Settings untuk memasukkannya.`
+      );
+      return;
+    }
+    setLoading(true);
+    setMessage(null);
+    try {
+      const res = await searchStockBroll(stockProvider, key, q);
+      setStockItems(res);
+      if (res.length === 0) setMessage("Tidak ada hasil ditemukan.");
+    } catch (err) {
+      setMessage(String(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDownloadStock = async (item: StockBrollResult) => {
+    setDownloadingId(item.id);
+    setMessage(null);
+    try {
+      const savedPath = await downloadBroll(item.downloadUrl, item.title);
+      await onInsertBrollFile(savedPath);
+      setMessage(`B-Roll "${item.title}" berhasil diunduh & dipasang ke track V2!`);
+    } catch (err) {
+      setMessage(String(err));
+    } finally {
+      setDownloadingId(null);
+    }
+  };
+
+  const handleDownloadYtdlp = async () => {
+    if (!ytUrl.trim()) return;
+    setLoading(true);
+    setMessage(null);
+    try {
+      const s = ytStart.trim() ? Number(ytStart) : undefined;
+      const e = ytEnd.trim() ? Number(ytEnd) : undefined;
+      const savedPath = await downloadYtdlpClip(ytUrl.trim(), s, e);
+      await onInsertBrollFile(savedPath);
+      setMessage("Klip berhasil diunduh via yt-dlp & dipasang ke track V2 B-Roll!");
+    } catch (err) {
+      setMessage(String(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="flex-1 overflow-y-auto p-3 space-y-3 text-xs">
+      {/* Sub-mode switch */}
+      <div className="grid grid-cols-3 gap-1 bg-[#0c0f17] p-1 rounded-lg border border-[#1f2638] text-[10px]">
+        <button
+          onClick={() => setSourceMode("local")}
+          className={`py-1.5 rounded font-medium flex items-center justify-center gap-1 cursor-pointer ${
+            sourceMode === "local" ? "bg-sky-500/20 text-sky-300" : "text-slate-400 hover:text-white"
+          }`}
+        >
+          <FolderSearch className="w-3 h-3" /> Lokal
+        </button>
+        <button
+          onClick={() => setSourceMode("stock")}
+          className={`py-1.5 rounded font-medium flex items-center justify-center gap-1 cursor-pointer ${
+            sourceMode === "stock" ? "bg-sky-500/20 text-sky-300" : "text-slate-400 hover:text-white"
+          }`}
+        >
+          <Globe className="w-3 h-3" /> Free Stock
+        </button>
+        <button
+          onClick={() => setSourceMode("ytdlp")}
+          className={`py-1.5 rounded font-medium flex items-center justify-center gap-1 cursor-pointer ${
+            sourceMode === "ytdlp" ? "bg-sky-500/20 text-sky-300" : "text-slate-400 hover:text-white"
+          }`}
+        >
+          <Link2 className="w-3 h-3" /> yt-dlp
+        </button>
+      </div>
+
+      {message && (
+        <div className="p-2.5 rounded-lg bg-sky-500/10 border border-sky-500/30 text-[11px] text-sky-200">
+          {message}
+        </div>
+      )}
+
+      {/* MODE 1: LOCAL OFFLINE B-ROLL INDEXER */}
+      {sourceMode === "local" && (
+        <div className="space-y-2.5">
+          <button
+            onClick={handleChooseFolder}
+            className="w-full py-2 rounded-lg bg-[#161c2b] hover:bg-[#1f273c] border border-[#28334d] text-slate-200 font-medium flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <FolderSearch className="w-3.5 h-3.5 text-emerald-400" />
+            <span>{localFolder ? "Ganti Folder B-Roll Lokal" : "Pilih Folder B-Roll Lokal (0 Token)"}</span>
+          </button>
+
+          {localFolder && (
+            <>
+              <div className="text-[10px] text-slate-400 truncate" title={localFolder}>
+                Folder: {localFolder}
+              </div>
+              <div className="flex gap-1.5">
+                <input
+                  value={brollSearchQuery}
+                  onChange={(e) => setBrollSearchQuery(e.target.value)}
+                  placeholder="Filter nama file / subfolder..."
+                  className="flex-1 bg-[#0c0f17] border border-[#242d45] rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
+                />
+              </div>
+            </>
+          )}
+
+          {loading && (
+            <div className="flex items-center justify-center py-6 text-slate-400 gap-2">
+              <Loader2 className="w-4 h-4 animate-spin text-sky-400" />
+              <span>Memindai folder...</span>
+            </div>
+          )}
+
+          {!loading && localItems.length > 0 && (
+            <div className="space-y-1.5">
+              {localItems.map((item) => (
+                <div
+                  key={item.path}
+                  className="p-2 rounded-lg bg-[#141926] border border-[#222a40] flex items-center justify-between gap-2"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    {item.kind === "video" ? (
+                      <Film className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    ) : (
+                      <ImageIcon className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                    )}
+                    <div className="min-w-0">
+                      <div className="text-[11px] text-white font-medium truncate" title={item.name}>
+                        {item.name}
+                      </div>
+                      <div className="text-[9px] text-slate-500">
+                        {item.folder} • {item.sizeMb} MB
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => onInsertBrollFile(item.path)}
+                    className="px-2 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-300 text-[10px] font-semibold flex items-center gap-0.5 shrink-0 cursor-pointer"
+                    title="Insert ke V2 B-Roll di posisi playhead"
+                  >
+                    <Plus className="w-3 h-3" /> V2
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* MODE 2: FREE STOCK (PEXELS / PIXABAY) */}
+      {sourceMode === "stock" && (
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between text-[10px]">
+            <div className="flex gap-1.5">
+              <button
+                onClick={() => setStockProvider("pexels")}
+                className={`px-2 py-1 rounded cursor-pointer ${
+                  stockProvider === "pexels"
+                    ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                    : "bg-[#151a28] text-slate-400"
+                }`}
+              >
+                Pexels
+              </button>
+              <button
+                onClick={() => setStockProvider("pixabay")}
+                className={`px-2 py-1 rounded cursor-pointer ${
+                  stockProvider === "pixabay"
+                    ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                    : "bg-[#151a28] text-slate-400"
+                }`}
+              >
+                Pixabay
+              </button>
+            </div>
+            <button onClick={onOpenSettings} className="text-sky-400 hover:underline cursor-pointer">
+              Set API Key
+            </button>
+          </div>
+
+          <div className="flex gap-1.5">
+            <input
+              value={brollSearchQuery}
+              onChange={(e) => setBrollSearchQuery(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && handleStockSearch()}
+              placeholder="Cari B-Roll (mis. coding laptop, city)..."
+              className="flex-1 bg-[#0c0f17] border border-[#242d45] rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
+            />
+            <button
+              onClick={handleStockSearch}
+              disabled={loading}
+              className="px-3 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold flex items-center cursor-pointer"
+            >
+              {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            {stockItems.map((item) => (
+              <div
+                key={item.id}
+                className="rounded-lg overflow-hidden bg-[#141926] border border-[#222a40] flex flex-col"
+              >
+                {item.thumbnailUrl && (
+                  <img
+                    src={item.thumbnailUrl}
+                    alt={item.title}
+                    className="w-full h-20 object-cover bg-black"
+                  />
+                )}
+                <div className="p-2 flex-1 flex flex-col justify-between gap-1.5">
+                  <div className="text-[10px] text-slate-200 line-clamp-2">{item.title}</div>
+                  <button
+                    onClick={() => handleDownloadStock(item)}
+                    disabled={downloadingId === item.id}
+                    className="w-full py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-300 text-[10px] font-semibold flex items-center justify-center gap-1 cursor-pointer"
+                  >
+                    {downloadingId === item.id ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <Download className="w-3 h-3" />
+                    )}
+                    <span>{item.duration}s • + V2</span>
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* MODE 3: YT-DLP URL CLIPPER */}
+      {sourceMode === "ytdlp" && (
+        <div className="p-3 rounded-xl bg-[#131826] border border-[#232b40] space-y-2.5">
+          <div className="text-[11px] font-semibold text-white">Download Klip dari URL (yt-dlp)</div>
+          <p className="text-[10px] text-slate-400">
+            Tarik potongan B-Roll langsung dari YouTube/URL ke Track V2 (memerlukan <code>yt-dlp</code> di PATH).
+          </p>
+          <input
+            value={ytUrl}
+            onChange={(e) => setYtUrl(e.target.value)}
+            placeholder="https://www.youtube.com/watch?v=..."
+            className="w-full bg-[#0c0f17] border border-[#242d45] rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
+          />
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="text-[10px] text-slate-400">Start (detik)</label>
+              <input
+                type="number"
+                min={0}
+                value={ytStart}
+                onChange={(e) => setYtStart(e.target.value)}
+                className="mt-1 w-full bg-[#0c0f17] border border-[#242d45] rounded px-2 py-1 text-xs text-white"
+              />
+            </div>
+            <div>
+              <label className="text-[10px] text-slate-400">End (detik)</label>
+              <input
+                type="number"
+                min={1}
+                value={ytEnd}
+                onChange={(e) => setYtEnd(e.target.value)}
+                className="mt-1 w-full bg-[#0c0f17] border border-[#242d45] rounded px-2 py-1 text-xs text-white"
+              />
+            </div>
+          </div>
+          <button
+            onClick={handleDownloadYtdlp}
+            disabled={loading || !ytUrl.trim()}
+            className="w-full py-2 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:opacity-40 text-slate-950 font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+            <span>Download & Insert to V2 B-Roll</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};
