@@ -2,12 +2,14 @@ mod ai;
 mod ai_worker;
 mod cursor_bake;
 mod cursor_tracker;
+mod edit_plan;
 mod export_qc;
 mod media;
 mod project;
 mod publish;
 mod recorder;
 mod secret_store;
+mod smart_edit;
 mod studio;
 
 use ai::{AiChatResponse, AiConnectionTestResult, AiSettings, ChatMessage, OllamaStatus};
@@ -130,6 +132,26 @@ async fn extract_video_thumbnail(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn generate_smart_edit_plan(
+    app: AppHandle,
+    request: smart_edit::SmartEditRequest,
+) -> Result<edit_plan::EditPlan, String> {
+    tokio::task::spawn_blocking(move || smart_edit::generate_smart_edit_plan(&app, &request))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn export_edl_file(project: Project, output_path: String) -> Result<String, String> {
+    edit_plan::export_cmx3600_edl(&project, &output_path)
+}
+
+#[tauri::command]
+fn export_otio_file(project: Project, output_path: String) -> Result<String, String> {
+    edit_plan::export_otio_json(&project, &output_path)
 }
 
 #[tauri::command]
@@ -525,6 +547,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             fetch_youtube_suggestions,
             extract_video_thumbnail,
+            generate_smart_edit_plan,
+            export_edl_file,
+            export_otio_file,
             save_temp_overlay_png,
             save_publish_bundle,
             list_capture_sources,

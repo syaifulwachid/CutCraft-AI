@@ -6,6 +6,7 @@ import {
   type Clip,
   type CursorConfig,
   type CutRegion,
+  type EditPlan,
   type EditorAction,
   type KeptSegment,
   type MediaAsset,
@@ -110,6 +111,7 @@ export function createInitialProject(): Project {
 
 export type RightTab =
   | "ai"
+  | "smart-edit"
   | "rough-cut"
   | "storyboard"
   | "style"
@@ -194,6 +196,7 @@ interface EditorStore {
   cutRange: (startTime: number, endTime: number, ripple?: boolean) => void;
   applyRoughCutSegments: (clipId: string, segments: KeptSegment[]) => void;
   applyRoughCutAsRegions: (clipId: string, silences: { start: number; end: number }[]) => number;
+  applyEditPlan: (plan: EditPlan, replaceMainTrack?: boolean) => number;
   addTextOverlay: (params: {
     text: string;
     subtitle?: string;
@@ -837,6 +840,60 @@ export const useEditorStore = create<EditorStore>((set, get) => {
         localZeroTokenOps: s.localZeroTokenOps + 1,
       }));
       return regions.length;
+    },
+
+    applyEditPlan: (plan, replaceMainTrack = true) => {
+      const accepted = plan.segments.filter((seg) => seg.accepted && seg.sourceEnd > seg.sourceStart + 0.1);
+      if (accepted.length === 0) return 0;
+
+      pushHistory();
+      const st = get();
+      let cursor = replaceMainTrack
+        ? 0
+        : st.project.clips
+            .filter((c) => c.trackId === "track-video")
+            .reduce((acc, c) => Math.max(acc, getClipEndTime(c)), 0);
+
+      const newClips: Clip[] = accepted.map((seg, i) => {
+        const dur = Math.max(0.2, seg.sourceEnd - seg.sourceStart);
+        const clip: Clip = {
+          id: uid(),
+          assetId: seg.assetId,
+          name: `${seg.assetName} #${i + 1}`,
+          trackId: "track-video",
+          kind: "video",
+          startTime: cursor,
+          sourceStart: seg.sourceStart,
+          sourceEnd: seg.sourceEnd,
+          volume: 1.0,
+          muted: false,
+          speed: 1.0,
+          opacity: 1.0,
+          rotoscopeEnabled: false,
+          gazeCorrectionEnabled: false,
+          overlayText: null,
+          overlaySubtitle: null,
+          overlayStyle: null,
+          overlayPosition: null,
+          color: "#3b82f6",
+          zoomKeyframes: [],
+        };
+        cursor += dur;
+        return clip;
+      });
+
+      set((s) => ({
+        project: {
+          ...s.project,
+          clips: replaceMainTrack
+            ? [...s.project.clips.filter((c) => c.trackId !== "track-video"), ...newClips]
+            : [...s.project.clips, ...newClips],
+          editPlans: [...(s.project.editPlans ?? []).slice(-9), plan],
+        },
+        selectedClipId: newClips[0]?.id ?? null,
+        localZeroTokenOps: s.localZeroTokenOps + 1,
+      }));
+      return newClips.length;
     },
 
     addTextOverlay: ({

@@ -28,6 +28,7 @@ import { StyleClonerTab } from "./StyleClonerTab";
 import { AudioFxTab } from "./AudioFxTab";
 import { CursorTab } from "./CursorTab";
 import { PublishTab } from "./PublishTab";
+import { SmartEditTab } from "./SmartEditTab";
 
 interface RightStudioPanelProps {
   onSendAiMessage: (message: string) => Promise<void>;
@@ -128,10 +129,11 @@ export const RightStudioPanel: React.FC<RightStudioPanelProps> = ({
 
   return (
     <aside className="w-72 xl:w-96 studio-panel border-l flex flex-col shrink-0 overflow-hidden">
-      {/* 9-Tab Studio Navigation */}
-      <div className="h-10 border-b border-[#1d2333] bg-[#0c0f17] grid grid-cols-9 text-[9px]">
+      {/* 10-Tab Studio Navigation */}
+      <div className="h-10 border-b border-[#1d2333] bg-[#0c0f17] grid grid-cols-10 text-[9px]">
         {[
           { id: "ai", label: "AI", icon: Sparkles },
+          { id: "smart-edit", label: "Smart", icon: Wand2 },
           { id: "rough-cut", label: "Cut", icon: Scissors },
           { id: "storyboard", label: "Board", icon: Layers },
           { id: "style", label: "Style", icon: Palette },
@@ -272,6 +274,9 @@ export const RightStudioPanel: React.FC<RightStudioPanelProps> = ({
           </div>
         </div>
       )}
+
+      {/* TAB 1B: SMART EDITING ENGINE (SCENE + BEAT + WEIGHTED SCORING + EDL/OTIO) */}
+      {rightTab === "smart-edit" && <SmartEditTab />}
 
       {/* TAB 2: AUTO ROUGH CUT (0-TOKEN LOCAL FFMPEG) */}
       {rightTab === "rough-cut" && (

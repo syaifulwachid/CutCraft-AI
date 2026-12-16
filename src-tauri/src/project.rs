@@ -292,10 +292,16 @@ pub struct SpeedRegion {
     pub speed: f64,
 }
 
+fn d_project_schema() -> u32 {
+    2
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Project {
     pub id: String,
+    #[serde(default = "d_project_schema")]
+    pub schema_version: u32,
     pub name: String,
     pub width: u32,
     pub height: u32,
@@ -315,6 +321,8 @@ pub struct Project {
     pub cut_regions: Vec<CutRegion>,
     #[serde(default)]
     pub speed_regions: Vec<SpeedRegion>,
+    #[serde(default)]
+    pub edit_plans: Vec<crate::edit_plan::EditPlan>,
 }
 
 impl Project {

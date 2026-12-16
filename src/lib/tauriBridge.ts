@@ -7,6 +7,7 @@ import type {
   AiSettings,
   AudioFeedbackMemory,
   CursorRecordingResult,
+  EditPlan,
   ExportOptions,
   ExportResult,
   LocalBrollItem,
@@ -16,6 +17,7 @@ import type {
   ReferenceStyleAnalysis,
   RoughCutPreview,
   SidecarEnvironmentStatus,
+  SmartEditRequest,
   StockBrollResult,
   SystemCapabilities,
   VisionProcessResult,
@@ -215,6 +217,27 @@ export async function extractVideoThumbnail(
     timeSec,
     headline: headline?.trim() ? headline.trim() : null,
   });
+}
+
+export async function generateSmartEditPlan(request: SmartEditRequest): Promise<EditPlan> {
+  return invoke<EditPlan>("generate_smart_edit_plan", { request });
+}
+
+export async function pickInteropSavePath(defaultName: string, ext: "edl" | "otio"): Promise<string | null> {
+  if (!isTauriRuntime()) return `${defaultName}.${ext}`;
+  return save({
+    title: ext === "edl" ? "Export CMX 3600 EDL" : "Export OpenTimelineIO (.otio)",
+    defaultPath: `${defaultName}.${ext}`,
+    filters: [{ name: ext === "edl" ? "CMX 3600 EDL" : "OpenTimelineIO", extensions: [ext] }],
+  });
+}
+
+export async function exportEdlFile(project: Project, outputPath: string): Promise<string> {
+  return invoke<string>("export_edl_file", { project, outputPath });
+}
+
+export async function exportOtioFile(project: Project, outputPath: string): Promise<string> {
+  return invoke<string>("export_otio_file", { project, outputPath });
 }
 
 export async function saveTempOverlayPng(bytes: Uint8Array): Promise<string> {

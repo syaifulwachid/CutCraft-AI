@@ -198,8 +198,61 @@ export interface StoryboardCard {
   status: "pending" | "accepted" | "rejected";
 }
 
+export interface ScoringWeights {
+  motion: number;
+  visualQuality: number;
+  beatMatch: number;
+  sceneDuration: number;
+  uniqueness: number;
+}
+
+export interface EditPlanSegment {
+  id: string;
+  assetId: string;
+  assetName: string;
+  sourceStart: number;
+  sourceEnd: number;
+  timelineStart: number;
+  duration: number;
+  score: number;
+  motionScore: number;
+  visualScore: number;
+  beatScore: number;
+  durationScore: number;
+  uniquenessScore: number;
+  transition: string;
+  beatAligned: boolean;
+  accepted: boolean;
+  reason: string;
+}
+
+export interface EditPlan {
+  id: string;
+  schemaVersion: number;
+  name: string;
+  preset: string;
+  createdAt: string;
+  targetDurationSec: number;
+  bpm: number;
+  beatTimes: number[];
+  sceneCount: number;
+  weights: ScoringWeights;
+  segments: EditPlanSegment[];
+}
+
+export interface SmartEditRequest {
+  assets: MediaAsset[];
+  audioPath: string | null;
+  preset: string;
+  targetDurationSec: number;
+  sceneThreshold: number;
+  beatSync: boolean;
+  weights: ScoringWeights;
+}
+
 export interface Project {
   id: string;
+  schemaVersion?: number;
   name: string;
   width: number;
   height: number;
@@ -214,6 +267,7 @@ export interface Project {
   cursorConfig: CursorConfig;
   cutRegions: CutRegion[];
   speedRegions: SpeedRegion[];
+  editPlans?: EditPlan[];
 }
 
 export interface MediaProbeResult {
