@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import {
+  BookmarkPlus,
   Camera,
   Check,
   Copy,
@@ -7,14 +8,17 @@ import {
   FolderOpen,
   Linkedin,
   Loader2,
+  Mic,
   Save,
   Search,
   Sparkles,
+  Subtitles,
   Wand2,
   Youtube,
 } from "lucide-react";
 import { useEditorStore } from "../store/useEditorStore";
 import {
+  extractTranscriptHighlights,
   extractVideoThumbnail,
   fetchYoutubeSuggestions,
   openExternalUrl,
@@ -22,8 +26,9 @@ import {
   runAiChat,
   savePublishBundle,
   toMediaUrl,
+  transcribeMediaLocal,
 } from "../lib/tauriBridge";
-import { getClipEndTime } from "../types";
+import { getClipEndTime, type TranscriptHighlight, type TranscriptionResult } from "../types";
 
 type Platform = "youtube" | "linkedin";
 type LinkedInTone = "edukasi" | "build-in-public" | "demo" | "story";
@@ -51,6 +56,18 @@ export const PublishTab: React.FC = () => {
   const project = useEditorStore((s) => s.project);
   const aiSettings = useEditorStore((s) => s.aiSettings);
   const incrementLocalOps = useEditorStore((s) => s.incrementLocalOps);
+  const setPlayhead = useEditorStore((s) => s.setPlayhead);
+  const addMarker = useEditorStore((s) => s.addMarker);
+  const addTextOverlay = useEditorStore((s) => s.addTextOverlay);
+  const snapshot = useEditorStore((s) => s.snapshot);
+  const setStatusBanner = useEditorStore((s) => s.setStatusBanner);
+
+  // Local Whisper Transcription & Highlight Selection (Phase 7)
+  const [whisperModel, setWhisperModel] = useState<"tiny" | "base" | "small">("base");
+  const [whisperLang, setWhisperLang] = useState<"auto" | "id" | "en">("auto");
+  const [busyTranscribe, setBusyTranscribe] = useState(false);
+  const [transcript, setTranscript] = useState<TranscriptionResult | null>(null);
+  const [highlights, setHighlights] = useState<TranscriptHighlight[]>([]);
 
   const [platform, setPlatform] = useState<Platform>("youtube");
   const [topic, setTopic] = useState(project.name || "Tutorial Video Editing");
@@ -102,6 +119,7 @@ export const PublishTab: React.FC = () => {
   }, [project.markers, project.clips]);
 
   const srtContent = useMemo(() => {
+    if (transcript?.srt) return transcript.srt;
     const items = project.clips
       .filter((c) => c.kind === "overlay" && c.overlayText)
       .sort((a, b) => a.startTime - b.startTime);
@@ -123,7 +141,7 @@ export const PublishTab: React.FC = () => {
           }${c.overlaySubtitle ? `\n${c.overlaySubtitle}` : ""}\n`
       )
       .join("\n");
-  }, [project.clips, project.markers]);
+  }, [project.clips, project.markers, transcript]);
 
   const primaryVideo = useMemo(() => {
     const clip = project.clips.find((c) => c.kind === "video") ?? project.clips.find((c) => c.kind === "broll");
@@ -132,6 +150,58 @@ export const PublishTab: React.FC = () => {
     if (!asset || asset.kind !== "video") return null;
     return { clip, asset };
   }, [project.clips, project.assets]);
+
+  const handleLocalTranscribe = async () => {
+    if (!primaryVideo) {
+      setMessage("Impor video ke timeline terlebih dahulu untuk transkripsi lokal.");
+      return;
+    }
+    setBusyTranscribe(true);
+    setMessage(null);
+    try {
+      const res = await transcribeMediaLocal(primaryVideo.asset.path, whisperLang, whisperModel);
+      setTranscript(res);
+      incrementLocalOps(1);
+      const hl = await extractTranscriptHighlights(res.segments, 5);
+      setHighlights(hl);
+      setMessage(`${res.message} [${res.engineUsed}]`);
+      setStatusBanner(`Transkrip lokal selesai: ${res.segments.length} baris .SRT & ${hl.length} highlight terdeteksi.`);
+    } catch (err) {
+      setMessage(String(err));
+    } finally {
+      setBusyTranscribe(false);
+    }
+  };
+
+  const handleApplySubtitleOverlays = () => {
+    if (!transcript || transcript.segments.length === 0) return;
+    const offset = primaryVideo ? primaryVideo.clip.startTime - primaryVideo.clip.sourceStart : 0;
+    snapshot();
+    const limited = transcript.segments.slice(0, 60);
+    for (const seg of limited) {
+      addTextOverlay({
+        text: seg.text,
+        startTime: Math.max(0, seg.start + offset),
+        duration: Math.max(0.6, seg.end - seg.start),
+        style: "lower-third",
+        position: "bottom",
+      });
+    }
+    incrementLocalOps(limited.length);
+    setStatusBanner(`${limited.length} subtitle dipasang ke timeline sebagai overlay lower-third!`);
+  };
+
+  const handleApplyHighlightMarkers = () => {
+    if (highlights.length === 0) return;
+    const offset = primaryVideo ? primaryVideo.clip.startTime - primaryVideo.clip.sourceStart : 0;
+    snapshot();
+    for (const h of highlights) {
+      const snippet = h.text.length > 36 ? `${h.text.slice(0, 36)}…` : h.text;
+      addMarker(Math.max(0, h.start + offset), `★ ${snippet}`, "#f59e0b");
+    }
+    incrementLocalOps(highlights.length);
+    setStatusBanner(`${highlights.length} marker highlight ditambahkan ke timeline!`);
+  };
 
   const handleFetchSuggestions = async () => {
     const q = (searchQuery || topic).trim();
@@ -559,6 +629,110 @@ export const PublishTab: React.FC = () => {
             >
               <FolderOpen className="w-3 h-3" /> Buka file thumbnail di Explorer
             </button>
+          </div>
+        )}
+      </div>
+
+      {/* Local Whisper Transcription & Highlight Selection (Phase 7 — Optional, 100% Offline) */}
+      <div className="p-3 rounded-xl bg-[#131826] border border-[#222b40] space-y-2">
+        <div className="flex items-center justify-between">
+          <span className="font-semibold text-sky-300 flex items-center gap-1.5 text-[11px]">
+            <Mic className="w-3.5 h-3.5" /> Transkrip Lokal (Whisper) & Highlight
+          </span>
+          <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300">
+            100% Offline
+          </span>
+        </div>
+        <p className="text-[10px] text-slate-400 leading-snug">
+          Ekstrak subtitle .SRT & ranking momen highlight langsung di komputer Anda (audio/video tidak pernah dikirim ke cloud).
+        </p>
+
+        <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+          <select
+            value={whisperModel}
+            onChange={(e) => setWhisperModel(e.target.value as "tiny" | "base" | "small")}
+            className="px-2 py-1 rounded bg-[#0d1019] border border-[#242e47] text-slate-200"
+          >
+            <option value="tiny">Model: tiny (Tercepat)</option>
+            <option value="base">Model: base (Seimbang)</option>
+            <option value="small">Model: small (Akurat)</option>
+          </select>
+          <select
+            value={whisperLang}
+            onChange={(e) => setWhisperLang(e.target.value as "auto" | "id" | "en")}
+            className="px-2 py-1 rounded bg-[#0d1019] border border-[#242e47] text-slate-200"
+          >
+            <option value="auto">Bahasa: Auto</option>
+            <option value="id">Bahasa: Indonesia</option>
+            <option value="en">Bahasa: English</option>
+          </select>
+        </div>
+
+        <button
+          onClick={handleLocalTranscribe}
+          disabled={busyTranscribe || !primaryVideo}
+          className="w-full py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 text-sky-200 font-semibold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40"
+        >
+          {busyTranscribe ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Subtitles className="w-3.5 h-3.5" />}
+          <span>{busyTranscribe ? "Mentranskrip Audio Lokal..." : "Transkrip & Cari Highlight (Lokal)"}</span>
+        </button>
+
+        {transcript && (
+          <div className="space-y-2 pt-1">
+            <div className="flex items-center justify-between text-[10px] text-slate-300">
+              <span>
+                {transcript.segments.length} baris subtitle ({transcript.language})
+              </span>
+              <button
+                onClick={handleApplySubtitleOverlays}
+                className="px-2 py-0.5 rounded bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 cursor-pointer"
+              >
+                + Pasang ke Timeline
+              </button>
+            </div>
+
+            {highlights.length > 0 && (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="text-amber-300 font-semibold">
+                    Top {highlights.length} Highlight (0 Token)
+                  </span>
+                  <button
+                    onClick={handleApplyHighlightMarkers}
+                    className="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 flex items-center gap-1 cursor-pointer"
+                  >
+                    <BookmarkPlus className="w-3 h-3" /> Tandai di Timeline
+                  </button>
+                </div>
+                <div className="max-h-28 overflow-y-auto space-y-1 pr-1">
+                  {highlights.map((h, i) => (
+                    <button
+                      key={i}
+                      onClick={() =>
+                        setPlayhead(
+                          Math.max(
+                            0,
+                            h.start +
+                              (primaryVideo
+                                ? primaryVideo.clip.startTime - primaryVideo.clip.sourceStart
+                                : 0)
+                          )
+                        )
+                      }
+                      className="w-full text-left p-1.5 rounded bg-[#0d1019] hover:bg-[#1a2235] border border-[#242e47] cursor-pointer"
+                    >
+                      <div className="flex items-center justify-between text-[9px] text-amber-300 font-mono">
+                        <span>
+                          {h.start.toFixed(1)}s – {h.end.toFixed(1)}s ({Math.round(h.score * 100)}%)
+                        </span>
+                        <span className="text-slate-400 font-sans truncate max-w-[130px]">{h.reason}</span>
+                      </div>
+                      <div className="text-[10px] text-slate-200 line-clamp-2 mt-0.5">{h.text}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>

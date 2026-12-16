@@ -557,3 +557,236 @@ pub fn run_vision_sidecar(
         Err(format!("Output tidak dihasilkan oleh sidecar.\n{}", stdout))
     }
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptSegment {
+    pub start: f64,
+    pub end: f64,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptionResult {
+    pub engine_used: String,
+    pub language: String,
+    pub segments: Vec<TranscriptSegment>,
+    pub srt: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptHighlight {
+    pub start: f64,
+    pub end: f64,
+    pub duration: f64,
+    pub score: f64,
+    pub text: String,
+    pub reason: String,
+}
+
+pub fn format_srt_timestamp(sec: f64) -> String {
+    let safe = sec.max(0.0);
+    let total_ms = (safe * 1000.0).round() as u64;
+    let h = total_ms / 3_600_000;
+    let m = (total_ms % 3_600_000) / 60_000;
+    let s = (total_ms % 60_000) / 1_000;
+    let ms = total_ms % 1_000;
+    format!("{:02}:{:02}:{:02},{:03}", h, m, s, ms)
+}
+
+pub fn segments_to_srt(segments: &[TranscriptSegment]) -> String {
+    segments
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            format!(
+                "{}\n{} --> {}\n{}\n",
+                i + 1,
+                format_srt_timestamp(s.start),
+                format_srt_timestamp(s.end),
+                s.text.trim()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Runs optional local Whisper transcription via on-demand Python sidecar (0 RAM when idle, 100% offline).
+pub fn run_local_transcription(
+    app: &AppHandle,
+    input_path: &str,
+    language: Option<&str>,
+    model_size: Option<&str>,
+) -> Result<TranscriptionResult, String> {
+    let script = resolve_sidecar_script().ok_or_else(|| {
+        "ai-sidecar/worker.py tidak ditemukan di folder proyek.".to_string()
+    })?;
+    let ffmpeg = resolve_binary(app, "ffmpeg");
+    let payload = serde_json::json!({
+        "task": "transcribe",
+        "inputPath": input_path,
+        "ffmpegPath": ffmpeg.to_string_lossy(),
+        "language": language.unwrap_or(""),
+        "modelSize": model_size.unwrap_or("base"),
+    });
+
+    let mut cmd = Command::new("python");
+    hide_window(&mut cmd);
+    let output = cmd
+        .arg(&script)
+        .arg(payload.to_string())
+        .output()
+        .map_err(|e| format!("Gagal menjalankan Python sidecar untuk transkripsi: {}", e))?;
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    if !output.status.success() {
+        let err_tail = stderr
+            .lines()
+            .rev()
+            .take(6)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect::<Vec<_>>()
+            .join("\n");
+        return Err(format!("Transkripsi lokal gagal:\n{}", err_tail.trim()));
+    }
+
+    if let Some(last_json) = stdout.lines().rev().find(|l| l.trim().starts_with('{')) {
+        if let Ok(mut parsed) = serde_json::from_str::<TranscriptionResult>(last_json) {
+            if parsed.srt.trim().is_empty() && !parsed.segments.is_empty() {
+                parsed.srt = segments_to_srt(&parsed.segments);
+            }
+            return Ok(parsed);
+        }
+    }
+
+    Err(format!("Respons transkripsi tidak valid:\n{}", stdout.trim()))
+}
+
+/// 100% deterministic local highlight selector (0 LLM tokens).
+/// Ranks transcript segments by emphasis keywords (ID & EN), numeric metrics, and ideal clip duration.
+pub fn select_highlights_from_transcript(
+    segments: &[TranscriptSegment],
+    max_highlights: usize,
+) -> Vec<TranscriptHighlight> {
+    let keywords = [
+        "penting", "kunci", "rahasia", "tips", "trik", "cara", "langkah", "hasil",
+        "terbaik", "cepat", "otomatis", "gratis", "kesimpulan", "wajib", "jangan",
+        "important", "secret", "key", "tips", "how to", "step", "result", "best",
+        "fast", "automatic", "free", "summary", "mistake", "pro tip",
+    ];
+
+    let mut scored: Vec<TranscriptHighlight> = Vec::new();
+    for seg in segments {
+        let text = seg.text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let dur = (seg.end - seg.start).max(0.1);
+        let lower = text.to_lowercase();
+        let word_count = text.split_whitespace().count();
+
+        let mut score = 0.25f64;
+        let mut reasons: Vec<&str> = Vec::new();
+
+        // Keyword hits
+        let mut kw_hits = 0usize;
+        for kw in &keywords {
+            if lower.contains(kw) {
+                kw_hits += 1;
+            }
+        }
+        if kw_hits > 0 {
+            score += (kw_hits as f64 * 0.22).min(0.45);
+            reasons.push("kata kunci kuat");
+        }
+
+        // Numbers / metrics (e.g. "10x", "3 langkah", "100%")
+        if text.chars().any(|c| c.is_ascii_digit()) {
+            score += 0.16;
+            reasons.push("mengandung angka/metrik");
+        }
+
+        // Ideal speaking density & duration (2.5s..16s, >= 5 words)
+        if dur >= 2.5 && dur <= 16.0 && word_count >= 5 {
+            score += 0.15;
+            reasons.push("durasi ideal");
+        }
+
+        // Emphasis punctuation
+        if text.contains('!') || text.contains('?') {
+            score += 0.08;
+            reasons.push("intonasi hook");
+        }
+
+        let final_score = score.clamp(0.0, 1.0);
+        let reason = if reasons.is_empty() {
+            "kalimat informatif".to_string()
+        } else {
+            reasons.join(", ")
+        };
+
+        scored.push(TranscriptHighlight {
+            start: (seg.start * 100.0).round() / 100.0,
+            end: (seg.end * 100.0).round() / 100.0,
+            duration: (dur * 100.0).round() / 100.0,
+            score: (final_score * 100.0).round() / 100.0,
+            text: text.to_string(),
+            reason,
+        });
+    }
+
+    scored.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    scored.truncate(max_highlights.clamp(1, 20));
+    // Re-sort chronologically for clean timeline viewing
+    scored.sort_by(|a, b| {
+        a.start
+            .partial_cmp(&b.start)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    scored
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_srt_formatting() {
+        assert_eq!(format_srt_timestamp(0.0), "00:00:00,000");
+        assert_eq!(format_srt_timestamp(65.432), "00:01:05,432");
+        let segs = vec![
+            TranscriptSegment { start: 0.5, end: 3.25, text: "Halo dunia".into() },
+        ];
+        let srt = segments_to_srt(&segs);
+        assert!(srt.contains("00:00:00,500 --> 00:00:03,250"));
+        assert!(srt.contains("Halo dunia"));
+    }
+
+    #[test]
+    fn test_local_highlight_selection() {
+        let segs = vec![
+            TranscriptSegment { start: 0.0, end: 2.0, text: "Oke halo semuanya".into() },
+            TranscriptSegment {
+                start: 5.0,
+                end: 11.0,
+                text: "Tips penting! Ini 3 langkah rahasia agar editing 10x lebih cepat.".into(),
+            },
+            TranscriptSegment { start: 15.0, end: 17.0, text: "Nah begitu saja".into() },
+        ];
+        let highlights = select_highlights_from_transcript(&segs, 1);
+        assert_eq!(highlights.len(), 1);
+        assert_eq!(highlights[0].start, 5.0);
+        assert!(highlights[0].score > 0.7);
+    }
+}

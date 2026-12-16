@@ -21,6 +21,9 @@ import type {
   SmartEditRequest,
   StockBrollResult,
   SystemCapabilities,
+  TranscriptHighlight,
+  TranscriptSegment,
+  TranscriptionResult,
   TutorialAnalysisReport,
   VisionProcessResult,
   VoiceActivityReport,
@@ -540,5 +543,27 @@ export async function runVisionEffect(
     inputPath,
     overlayText: overlayText ?? null,
     primaryColor: primaryColor ?? null,
+  });
+}
+
+export async function transcribeMediaLocal(
+  inputPath: string,
+  language?: string,
+  modelSize = "base"
+): Promise<TranscriptionResult> {
+  return invoke<TranscriptionResult>("transcribe_media_local", {
+    inputPath,
+    language: language && language !== "auto" ? language : null,
+    modelSize,
+  });
+}
+
+export async function extractTranscriptHighlights(
+  segments: TranscriptSegment[],
+  maxHighlights = 5
+): Promise<TranscriptHighlight[]> {
+  return invoke<TranscriptHighlight[]>("extract_transcript_highlights", {
+    segments,
+    maxHighlights,
   });
 }

@@ -260,6 +260,113 @@ def run_gaze_correction(cfg: dict):
     }
 
 
+def _fmt_srt_time(sec: float) -> str:
+    safe = max(0.0, float(sec))
+    h = int(safe // 3600)
+    m = int((safe % 3600) // 60)
+    s = int(safe % 60)
+    ms = int(round((safe - int(safe)) * 1000))
+    if ms >= 1000:
+        s += 1
+        ms = 0
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+
+def run_transcribe(cfg: dict):
+    input_path = cfg["inputPath"]
+    ffmpeg_path = cfg["ffmpegPath"]
+    model_size = (cfg.get("modelSize") or "base").strip()
+    language = (cfg.get("language") or "").strip() or None
+
+    if not os.path.exists(input_path):
+        raise RuntimeError(f"File media tidak ditemukan: {input_path}")
+
+    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
+        tmp_wav = tmp.name
+
+    try:
+        extract_cmd = [
+            ffmpeg_path,
+            "-y",
+            "-v",
+            "error",
+            "-i",
+            input_path,
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            "-f",
+            "wav",
+            tmp_wav,
+        ]
+        res = subprocess.run(extract_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if res.returncode != 0:
+            raise RuntimeError(
+                f"Gagal mengekstrak audio 16kHz untuk transkripsi: {res.stderr.decode(errors='ignore')[-300:]}"
+            )
+
+        segments_out = []
+        detected_lang = language or "auto"
+        engine_used = ""
+
+        try:
+            from faster_whisper import WhisperModel  # type: ignore
+
+            model = WhisperModel(model_size, device="cpu", compute_type="int8")
+            segs, info = model.transcribe(tmp_wav, language=language, vad_filter=True)
+            detected_lang = getattr(info, "language", detected_lang) or detected_lang
+            for s in segs:
+                txt = (s.text or "").strip()
+                if txt:
+                    segments_out.append({
+                        "start": round(float(s.start), 2),
+                        "end": round(float(s.end), 2),
+                        "text": txt,
+                    })
+            engine_used = f"faster-whisper ({model_size}, int8 CPU)"
+        except ImportError:
+            try:
+                import whisper  # type: ignore
+
+                model = whisper.load_model(model_size)
+                result = model.transcribe(tmp_wav, language=language)
+                detected_lang = result.get("language", detected_lang) or detected_lang
+                for s in result.get("segments", []):
+                    txt = (s.get("text") or "").strip()
+                    if txt:
+                        segments_out.append({
+                            "start": round(float(s.get("start", 0.0)), 2),
+                            "end": round(float(s.get("end", 0.0)), 2),
+                            "text": txt,
+                        })
+                engine_used = f"openai-whisper ({model_size})"
+            except ImportError as exc:
+                raise RuntimeError(
+                    "Paket transkripsi lokal belum terpasang. Jalankan di terminal: "
+                    "`pip install faster-whisper` (ringan & 100% offline)."
+                ) from exc
+
+        srt_lines = []
+        for idx, seg in enumerate(segments_out, start=1):
+            srt_lines.append(
+                f"{idx}\n{_fmt_srt_time(seg['start'])} --> {_fmt_srt_time(seg['end'])}\n{seg['text']}\n"
+            )
+        srt_text = "\n".join(srt_lines)
+
+        return {
+            "engineUsed": engine_used,
+            "language": detected_lang,
+            "segments": segments_out,
+            "srt": srt_text,
+            "message": f"Transkripsi lokal selesai: {len(segments_out)} baris subtitle ({detected_lang}).",
+        }
+    finally:
+        if os.path.exists(tmp_wav):
+            os.remove(tmp_wav)
+
+
 def main():
     if len(sys.argv) < 2:
         print(json.dumps({"error": "Missing JSON payload"}))
@@ -271,6 +378,8 @@ def main():
         res = run_rotoscope_rvm(cfg)
     elif task == "gaze":
         res = run_gaze_correction(cfg)
+    elif task == "transcribe":
+        res = run_transcribe(cfg)
     else:
         raise RuntimeError(f"Unknown sidecar task: {task}")
 

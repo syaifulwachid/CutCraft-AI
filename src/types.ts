@@ -314,6 +314,29 @@ export interface TutorialAnalysisReport {
   idleRegions: IdlePacingRegion[];
 }
 
+export interface TranscriptSegment {
+  start: number;
+  end: number;
+  text: string;
+}
+
+export interface TranscriptionResult {
+  engineUsed: string;
+  language: string;
+  segments: TranscriptSegment[];
+  srt: string;
+  message: string;
+}
+
+export interface TranscriptHighlight {
+  start: number;
+  end: number;
+  duration: number;
+  score: number;
+  text: string;
+  reason: string;
+}
+
 export interface Project {
   id: string;
   schemaVersion?: number;

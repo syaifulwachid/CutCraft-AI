@@ -565,6 +565,33 @@ async fn run_vision_effect(
     .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+async fn transcribe_media_local(
+    app: AppHandle,
+    input_path: String,
+    language: Option<String>,
+    model_size: Option<String>,
+) -> Result<ai_worker::TranscriptionResult, String> {
+    tokio::task::spawn_blocking(move || {
+        ai_worker::run_local_transcription(
+            &app,
+            &input_path,
+            language.as_deref(),
+            model_size.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn extract_transcript_highlights(
+    segments: Vec<ai_worker::TranscriptSegment>,
+    max_highlights: Option<usize>,
+) -> Vec<ai_worker::TranscriptHighlight> {
+    ai_worker::select_highlights_from_transcript(&segments, max_highlights.unwrap_or(5))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -623,6 +650,8 @@ pub fn run() {
             load_audio_feedback,
             save_audio_feedback,
             run_vision_effect,
+            transcribe_media_local,
+            extract_transcript_highlights,
         ])
         .run(tauri::generate_context!())
         .expect("error while running CutCraft AI");
