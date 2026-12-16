@@ -106,6 +106,13 @@ export function createInitialProject(): Project {
     cursorConfig: { ...DEFAULT_CURSOR_CONFIG },
     cutRegions: [],
     speedRegions: [],
+    audioDucking: {
+      enabled: false,
+      duckDb: -10,
+      thresholdDb: -32,
+      attackMs: 40,
+      releaseMs: 350,
+    },
   };
 }
 
@@ -161,6 +168,7 @@ interface EditorStore {
   updateStyleGuide: (patch: Partial<StyleGuide>) => void;
   updateCanvasFrame: (patch: Partial<CanvasFrame>) => void;
   updateCursorConfig: (patch: Partial<CursorConfig>) => void;
+  updateAudioDucking: (patch: Partial<import("../types").AudioDuckingConfig>) => void;
   loadProject: (proj: Project) => void;
   newProject: (proj?: Project) => void;
   snapshot: () => void;
@@ -372,6 +380,23 @@ export const useEditorStore = create<EditorStore>((set, get) => {
         localZeroTokenOps: s.localZeroTokenOps + 1,
       }));
     },
+    updateAudioDucking: (patch) => {
+      set((s) => ({
+        project: {
+          ...s.project,
+          audioDucking: {
+            enabled: false,
+            duckDb: -10,
+            thresholdDb: -32,
+            attackMs: 40,
+            releaseMs: 350,
+            ...(s.project.audioDucking ?? {}),
+            ...patch,
+          },
+        },
+        localZeroTokenOps: s.localZeroTokenOps + 1,
+      }));
+    },
     loadProject: (proj) => {
       const hasZoomTrack = proj.tracks.some((t) => t.id === "track-zoom");
       const tracks = hasZoomTrack
@@ -389,6 +414,14 @@ export const useEditorStore = create<EditorStore>((set, get) => {
           cursorConfig: { ...DEFAULT_CURSOR_CONFIG, ...(proj.cursorConfig ?? {}) },
           cutRegions: proj.cutRegions ?? [],
           speedRegions: proj.speedRegions ?? [],
+          audioDucking: {
+            enabled: false,
+            duckDb: -10,
+            thresholdDb: -32,
+            attackMs: 40,
+            releaseMs: 350,
+            ...(proj.audioDucking ?? {}),
+          },
         },
         past: [],
         future: [],

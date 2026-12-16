@@ -21,6 +21,7 @@ import type {
   StockBrollResult,
   SystemCapabilities,
   VisionProcessResult,
+  VoiceActivityReport,
 } from "../types";
 
 export function isTauriRuntime(): boolean {
@@ -456,6 +457,13 @@ export async function saveVoiceover(bytes: Uint8Array, studioEnhance = true): Pr
 
 export async function enhanceStudioSound(inputPath: string): Promise<string> {
   return invoke<string>("enhance_studio_sound", { inputPath });
+}
+
+export async function analyzeVoiceActivity(
+  path: string,
+  thresholdDb = -32.0
+): Promise<VoiceActivityReport> {
+  return invoke<VoiceActivityReport>("analyze_voice_activity", { path, thresholdDb });
 }
 
 // --- Phase 3 Bridges: Local SFX/BGM, ONNX Vision Sidecar, Model Manager ---

@@ -1,5 +1,6 @@
 mod ai;
 mod ai_worker;
+mod audio_intel;
 mod cursor_bake;
 mod cursor_tracker;
 mod edit_plan;
@@ -464,6 +465,18 @@ async fn enhance_studio_sound(app: AppHandle, input_path: String) -> Result<Stri
         .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+async fn analyze_voice_activity(
+    app: AppHandle,
+    path: String,
+    threshold_db: Option<f64>,
+) -> Result<audio_intel::VoiceActivityReport, String> {
+    let thresh = threshold_db.unwrap_or(-32.0);
+    tokio::task::spawn_blocking(move || audio_intel::analyze_voice_activity(&app, &path, thresh))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 // --- Phase 3 Commands ---
 
 #[tauri::command]
@@ -585,6 +598,7 @@ pub fn run() {
             save_recorded_media,
             save_voiceover,
             enhance_studio_sound,
+            analyze_voice_activity,
             get_sidecar_status,
             download_rvm_model,
             install_vision_deps,

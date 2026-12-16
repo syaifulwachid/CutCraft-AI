@@ -323,6 +323,8 @@ pub struct Project {
     pub speed_regions: Vec<SpeedRegion>,
     #[serde(default)]
     pub edit_plans: Vec<crate::edit_plan::EditPlan>,
+    #[serde(default)]
+    pub audio_ducking: crate::audio_intel::AudioDuckingConfig,
 }
 
 impl Project {

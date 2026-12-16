@@ -250,6 +250,30 @@ export interface SmartEditRequest {
   weights: ScoringWeights;
 }
 
+export interface AudioDuckingConfig {
+  enabled: boolean;
+  duckDb: number;
+  thresholdDb: number;
+  attackMs: number;
+  releaseMs: number;
+}
+
+export interface VoiceSegment {
+  start: number;
+  end: number;
+  duration: number;
+  avgDb: number;
+  peakDb: number;
+}
+
+export interface VoiceActivityReport {
+  totalDuration: number;
+  speechDuration: number;
+  speechRatio: number;
+  segments: VoiceSegment[];
+  recommendedDuckDb: number;
+}
+
 export interface Project {
   id: string;
   schemaVersion?: number;
@@ -268,6 +292,7 @@ export interface Project {
   cutRegions: CutRegion[];
   speedRegions: SpeedRegion[];
   editPlans?: EditPlan[];
+  audioDucking?: AudioDuckingConfig;
 }
 
 export interface MediaProbeResult {

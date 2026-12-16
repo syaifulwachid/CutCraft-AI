@@ -149,7 +149,7 @@ pub fn resolve_binary(app: &AppHandle, name: &str) -> PathBuf {
 }
 
 #[cfg(target_os = "windows")]
-fn hide_window(cmd: &mut Command) {
+pub(crate) fn hide_window(cmd: &mut Command) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x08000000;
     cmd.creation_flags(CREATE_NO_WINDOW);
@@ -846,7 +846,8 @@ pub fn export_project_video(
     // Optional Custom Export Range Trim
     let mut final_a = "abase".to_string();
     if !audio_inputs.is_empty() {
-        let mut mix_labels = vec!["[abase]".to_string()];
+        let mut bgm_labels: Vec<String> = Vec::new();
+        let mut other_labels: Vec<String> = Vec::new();
         for (idx, (in_idx, aclip)) in audio_inputs.iter().enumerate() {
             let lbl = format!("ax{}", idx);
             let delay_ms = (aclip.start_time.max(0.0) * 1000.0).round() as u64;
@@ -854,13 +855,47 @@ pub fn export_project_video(
                 "[{}:a]atrim=start={:.4}:end={:.4},asetpts=PTS-STARTPTS,volume={:.3},aformat=sample_rates=48000:channel_layouts=stereo,adelay={}|{}[{}]",
                 in_idx, aclip.source_start, aclip.source_end, aclip.volume, delay_ms, delay_ms, lbl
             ));
-            mix_labels.push(format!("[{}]", lbl));
+            if aclip.kind == "bgm" {
+                bgm_labels.push(format!("[{}]", lbl));
+            } else {
+                other_labels.push(format!("[{}]", lbl));
+            }
         }
-        filter_parts.push(format!(
-            "{}amix=inputs={}:duration=first:dropout_transition=0:normalize=0[amixed]",
-            mix_labels.join(""),
-            mix_labels.len()
-        ));
+
+        if project.audio_ducking.enabled && !bgm_labels.is_empty() {
+            let bgm_src = if bgm_labels.len() == 1 {
+                bgm_labels[0].clone()
+            } else {
+                filter_parts.push(format!(
+                    "{}amix=inputs={}:duration=longest:dropout_transition=0:normalize=0[abgm_raw]",
+                    bgm_labels.join(""),
+                    bgm_labels.len()
+                ));
+                "[abgm_raw]".to_string()
+            };
+            filter_parts.push("[abase]asplit=2[abase_mix][abase_sc]".to_string());
+            let sc_expr = crate::audio_intel::build_sidechain_filter_expr(&project.audio_ducking);
+            filter_parts.push(format!(
+                "{}[abase_sc]{}[abgm_ducked]",
+                bgm_src, sc_expr
+            ));
+            let mut mix_labels = vec!["[abase_mix]".to_string(), "[abgm_ducked]".to_string()];
+            mix_labels.extend(other_labels);
+            filter_parts.push(format!(
+                "{}amix=inputs={}:duration=first:dropout_transition=0:normalize=0[amixed]",
+                mix_labels.join(""),
+                mix_labels.len()
+            ));
+        } else {
+            let mut mix_labels = vec!["[abase]".to_string()];
+            mix_labels.extend(bgm_labels);
+            mix_labels.extend(other_labels);
+            filter_parts.push(format!(
+                "{}amix=inputs={}:duration=first:dropout_transition=0:normalize=0[amixed]",
+                mix_labels.join(""),
+                mix_labels.len()
+            ));
+        }
         final_a = "amixed".to_string();
     }
 

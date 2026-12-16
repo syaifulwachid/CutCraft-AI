@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
+  Activity,
   Boxes,
   Eye,
   Loader2,
@@ -12,13 +13,14 @@ import {
 } from "lucide-react";
 import { useEditorStore } from "../store/useEditorStore";
 import {
+  analyzeVoiceActivity,
   generateLocalBgm,
   generateLocalSfx,
   loadAudioFeedback,
   runVisionEffect,
   saveAudioFeedback,
 } from "../lib/tauriBridge";
-import type { AudioFeedbackMemory } from "../types";
+import type { AudioFeedbackMemory, VoiceActivityReport } from "../types";
 
 interface AudioFxTabProps {
   onInsertAudioFile: (
@@ -58,6 +60,15 @@ export const AudioFxTab: React.FC<AudioFxTabProps> = ({
   const assets = useEditorStore((s) => s.project.assets);
   const primaryColor = useEditorStore((s) => s.project.styleGuide.primaryColor);
   const selectedClipId = useEditorStore((s) => s.selectedClipId);
+  const audioDucking = useEditorStore((s) => s.project.audioDucking) ?? {
+    enabled: false,
+    duckDb: -10,
+    thresholdDb: -32,
+    attackMs: 40,
+    releaseMs: 350,
+  };
+  const updateAudioDucking = useEditorStore((s) => s.updateAudioDucking);
+  const setPlayhead = useEditorStore((s) => s.setPlayhead);
   const incrementLocalOps = useEditorStore((s) => s.incrementLocalOps);
   const setStatusBanner = useEditorStore((s) => s.setStatusBanner);
 
@@ -66,6 +77,7 @@ export const AudioFxTab: React.FC<AudioFxTabProps> = ({
   const [bpm, setBpm] = useState(112);
   const [rotoText, setRotoText] = useState("NEXT LEVEL");
   const [busyTask, setBusyTask] = useState<string | null>(null);
+  const [vadReport, setVadReport] = useState<VoiceActivityReport | null>(null);
   const [feedback, setFeedback] = useState<AudioFeedbackMemory>({
     likedStyles: [],
     dislikedStyles: [],
@@ -198,6 +210,32 @@ export const AudioFxTab: React.FC<AudioFxTabProps> = ({
     }
   };
 
+  const handleAnalyzeVad = async () => {
+    const target = targetVideoClip ?? clips.find((c) => c.kind === "audio");
+    if (!target?.assetId) {
+      setMsg("Impor video atau audio ke timeline terlebih dahulu untuk analisis VAD.");
+      return;
+    }
+    const asset = assets.find((a) => a.id === target.assetId);
+    if (!asset) return;
+    setBusyTask("vad");
+    setMsg(null);
+    try {
+      const report = await analyzeVoiceActivity(asset.path, audioDucking.thresholdDb);
+      setVadReport(report);
+      incrementLocalOps(1);
+      setStatusBanner(
+        `VAD selesai (0 token): ${report.segments.length} segmen suara (${Math.round(
+          report.speechRatio * 100
+        )}% durasi). Rekomendasi ducking: ${report.recommendedDuckDb} dB.`
+      );
+    } catch (err) {
+      setMsg(String(err));
+    } finally {
+      setBusyTask(null);
+    }
+  };
+
   return (
     <div className="flex-1 overflow-y-auto p-3 space-y-4 text-xs">
       {msg && (
@@ -205,6 +243,123 @@ export const AudioFxTab: React.FC<AudioFxTabProps> = ({
           {msg}
         </div>
       )}
+
+      {/* 0. SMART AUDIO INTELLIGENCE: VAD & AUTO BGM DUCKING */}
+      <div className="p-3 rounded-xl bg-[#131826] border border-[#222b40] space-y-2.5">
+        <div className="flex items-center justify-between">
+          <span className="font-semibold text-emerald-300 flex items-center gap-1.5">
+            <Activity className="w-3.5 h-3.5" /> Smart BGM Ducking & VAD
+          </span>
+          <label className="flex items-center gap-1.5 cursor-pointer text-[10px]">
+            <input
+              type="checkbox"
+              checked={audioDucking.enabled}
+              onChange={(e) => {
+                updateAudioDucking({ enabled: e.target.checked });
+                setStatusBanner(
+                  e.target.checked
+                    ? `Smart BGM Ducking aktif (${audioDucking.duckDb} dB saat ada suara di V1).`
+                    : "Smart BGM Ducking dimatikan."
+                );
+              }}
+              className="accent-emerald-500"
+            />
+            <span className={audioDucking.enabled ? "text-emerald-300 font-semibold" : "text-slate-400"}>
+              {audioDucking.enabled ? "Aktif" : "Nonaktif"}
+            </span>
+          </label>
+        </div>
+
+        <p className="text-[10px] text-slate-400 leading-relaxed">
+          Otomatis mengecilkan musik latar (A2 BGM) via FFmpeg sidechain saat narasi di V1 berbicara.
+        </p>
+
+        <div className="grid grid-cols-2 gap-2 text-[10px]">
+          <label className="space-y-1">
+            <div className="flex justify-between text-slate-300">
+              <span>Ducking Depth</span>
+              <span className="font-mono text-emerald-300">{audioDucking.duckDb} dB</span>
+            </div>
+            <input
+              type="range"
+              min={-20}
+              max={-4}
+              step={1}
+              value={audioDucking.duckDb}
+              onChange={(e) => updateAudioDucking({ duckDb: Number(e.target.value) })}
+              className="w-full accent-emerald-500"
+            />
+          </label>
+          <label className="space-y-1">
+            <div className="flex justify-between text-slate-300">
+              <span>Threshold</span>
+              <span className="font-mono text-emerald-300">{audioDucking.thresholdDb} dB</span>
+            </div>
+            <input
+              type="range"
+              min={-48}
+              max={-14}
+              step={1}
+              value={audioDucking.thresholdDb}
+              onChange={(e) => updateAudioDucking({ thresholdDb: Number(e.target.value) })}
+              className="w-full accent-emerald-500"
+            />
+          </label>
+        </div>
+
+        <button
+          onClick={handleAnalyzeVad}
+          disabled={busyTask !== null}
+          className="w-full py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-200 font-semibold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40"
+        >
+          {busyTask === "vad" ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          ) : (
+            <Activity className="w-3.5 h-3.5" />
+          )}
+          <span>Analisis Voice Activity (VAD Lokal)</span>
+        </button>
+
+        {vadReport && (
+          <div className="p-2 rounded-lg bg-[#0d1019] border border-[#242e47] space-y-1.5 text-[10px]">
+            <div className="flex items-center justify-between text-slate-300">
+              <span>
+                Suara terdeteksi:{" "}
+                <strong className="text-emerald-300">
+                  {vadReport.speechDuration.toFixed(1)}s / {vadReport.totalDuration.toFixed(1)}s (
+                  {Math.round(vadReport.speechRatio * 100)}%)
+                </strong>
+              </span>
+              <button
+                onClick={() =>
+                  updateAudioDucking({ enabled: true, duckDb: vadReport.recommendedDuckDb })
+                }
+                className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30 cursor-pointer"
+              >
+                Pakai {vadReport.recommendedDuckDb}dB
+              </button>
+            </div>
+            {vadReport.segments.length > 0 && (
+              <div className="max-h-24 overflow-y-auto space-y-1 pr-1">
+                {vadReport.segments.slice(0, 20).map((seg, i) => (
+                  <button
+                    key={i}
+                    onClick={() => setPlayhead(seg.start)}
+                    className="w-full flex items-center justify-between px-1.5 py-0.5 rounded bg-[#141a29] hover:bg-[#1e273d] text-slate-300 cursor-pointer"
+                  >
+                    <span className="font-mono text-emerald-300">
+                      #{i + 1} {seg.start.toFixed(1)}s – {seg.end.toFixed(1)}s
+                    </span>
+                    <span className="text-slate-400">
+                      {seg.duration.toFixed(1)}s • {seg.avgDb} dB
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
 
       {/* 1. LOCAL SFX STUDIO (0-TOKEN + MMAUDIO) */}
       <div className="p-3 rounded-xl bg-[#131826] border border-[#222b40] space-y-2.5">

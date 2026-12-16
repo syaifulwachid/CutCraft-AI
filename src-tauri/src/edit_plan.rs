@@ -302,6 +302,7 @@ mod tests {
             cut_regions: vec![],
             speed_regions: vec![],
             edit_plans: vec![],
+            audio_ducking: Default::default(),
         }
     }
 
