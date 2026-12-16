@@ -274,6 +274,46 @@ export interface VoiceActivityReport {
   recommendedDuckDb: number;
 }
 
+export interface HighlightBoxSuggestion {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  label: string;
+}
+
+export interface TutorialStep {
+  id: string;
+  index: number;
+  title: string;
+  startTime: number;
+  endTime: number;
+  duration: number;
+  focusX: number;
+  focusY: number;
+  clickCount: number;
+  suggestedZoomScale: number;
+  suggestedHighlightBox?: HighlightBoxSuggestion | null;
+  suggestedAnnotation: string;
+  source: "cursor_telemetry" | "visual_scene_fallback" | string;
+}
+
+export interface IdlePacingRegion {
+  start: number;
+  end: number;
+  duration: number;
+  recommendedSpeed: number;
+}
+
+export interface TutorialAnalysisReport {
+  sourceMode: "cursor_telemetry" | "visual_scene_fallback" | string;
+  note: string;
+  totalDuration: number;
+  totalClicks: number;
+  steps: TutorialStep[];
+  idleRegions: IdlePacingRegion[];
+}
+
 export interface Project {
   id: string;
   schemaVersion?: number;

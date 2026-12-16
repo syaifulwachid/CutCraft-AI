@@ -12,6 +12,7 @@ mod recorder;
 mod secret_store;
 mod smart_edit;
 mod studio;
+mod tutorial_intel;
 
 use ai::{AiChatResponse, AiConnectionTestResult, AiSettings, ChatMessage, OllamaStatus};
 use ai_worker::{AudioFeedbackMemory, SidecarEnvironmentStatus, VisionProcessResult};
@@ -477,6 +478,20 @@ async fn analyze_voice_activity(
         .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+async fn analyze_tutorial_intelligence(
+    app: AppHandle,
+    media_path: String,
+    total_duration: f64,
+    cursor_events: Vec<cursor_tracker::CursorSample>,
+) -> Result<tutorial_intel::TutorialAnalysisReport, String> {
+    tokio::task::spawn_blocking(move || {
+        tutorial_intel::analyze_tutorial_intelligence(&app, &media_path, total_duration, &cursor_events)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 // --- Phase 3 Commands ---
 
 #[tauri::command]
@@ -599,6 +614,7 @@ pub fn run() {
             save_voiceover,
             enhance_studio_sound,
             analyze_voice_activity,
+            analyze_tutorial_intelligence,
             get_sidecar_status,
             download_rvm_model,
             install_vision_deps,

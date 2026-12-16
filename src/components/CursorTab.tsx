@@ -1,7 +1,8 @@
-import React from "react";
-import { MousePointer2, RotateCcw } from "lucide-react";
+import React, { useMemo, useState } from "react";
+import { BookmarkPlus, FastForward, Loader2, MousePointer2, RotateCcw, Sparkles, SquareDashed, ZoomIn } from "lucide-react";
 import { DEFAULT_CURSOR_CONFIG, useEditorStore } from "../store/useEditorStore";
-import type { CursorConfig } from "../types";
+import { analyzeTutorialIntelligence } from "../lib/tauriBridge";
+import type { CursorConfig, TutorialAnalysisReport } from "../types";
 import { CURSOR_STYLES, CursorGlyph } from "./CursorOverlay";
 
 const PRESETS: { name: string; desc: string; patch: Partial<CursorConfig> }[] = [
@@ -108,8 +109,130 @@ const ColorField: React.FC<{ label: string; value: string; onChange: (v: string)
 
 export const CursorTab: React.FC = () => {
   const cfg = useEditorStore((s) => s.project.cursorConfig);
+  const clips = useEditorStore((s) => s.project.clips);
+  const assets = useEditorStore((s) => s.project.assets);
+  const selectedClipId = useEditorStore((s) => s.selectedClipId);
   const update = useEditorStore((s) => s.updateCursorConfig);
   const snapshot = useEditorStore((s) => s.snapshot);
+  const setPlayhead = useEditorStore((s) => s.setPlayhead);
+  const addMarker = useEditorStore((s) => s.addMarker);
+  const addZoomBlock = useEditorStore((s) => s.addZoomBlock);
+  const addTextOverlay = useEditorStore((s) => s.addTextOverlay);
+  const addSpeedRegion = useEditorStore((s) => s.addSpeedRegion);
+  const incrementLocalOps = useEditorStore((s) => s.incrementLocalOps);
+  const setStatusBanner = useEditorStore((s) => s.setStatusBanner);
+
+  const [tutBusy, setTutBusy] = useState(false);
+  const [tutErr, setTutErr] = useState<string | null>(null);
+  const [tutReport, setTutReport] = useState<TutorialAnalysisReport | null>(null);
+  const [selectedStepIds, setSelectedStepIds] = useState<Record<string, boolean>>({});
+
+  const targetVideoClip = useMemo(() => {
+    const sel = clips.find((c) => c.id === selectedClipId && c.kind === "video");
+    return sel ?? clips.find((c) => c.kind === "video") ?? null;
+  }, [clips, selectedClipId]);
+
+  const handleAnalyzeTutorial = async () => {
+    if (!targetVideoClip?.assetId) {
+      setTutErr("Impor atau rekam video layar di timeline terlebih dahulu.");
+      return;
+    }
+    const asset = assets.find((a) => a.id === targetVideoClip.assetId);
+    if (!asset) return;
+    setTutBusy(true);
+    setTutErr(null);
+    try {
+      const report = await analyzeTutorialIntelligence(
+        asset.path,
+        asset.duration,
+        asset.cursorEvents ?? []
+      );
+      setTutReport(report);
+      const initSel: Record<string, boolean> = {};
+      for (const s of report.steps) initSel[s.id] = true;
+      setSelectedStepIds(initSel);
+      incrementLocalOps(1);
+      setStatusBanner(report.note);
+    } catch (err) {
+      setTutErr(String(err));
+    } finally {
+      setTutBusy(false);
+    }
+  };
+
+  const activeSteps = useMemo(() => {
+    if (!tutReport) return [];
+    return tutReport.steps.filter((s) => selectedStepIds[s.id] !== false);
+  }, [tutReport, selectedStepIds]);
+
+  const offset = targetVideoClip ? targetVideoClip.startTime - targetVideoClip.sourceStart : 0;
+
+  const handleApplyChapters = () => {
+    if (activeSteps.length === 0) return;
+    snapshot();
+    for (const s of activeSteps) {
+      addMarker(Math.max(0, s.startTime + offset), s.title, "#38bdf8");
+    }
+    incrementLocalOps(activeSteps.length);
+    setStatusBanner(`${activeSteps.length} chapter marker tutorial ditambahkan ke timeline!`);
+  };
+
+  const handleApplyZooms = () => {
+    if (activeSteps.length === 0) return;
+    snapshot();
+    for (const s of activeSteps) {
+      addZoomBlock({
+        startTime: Math.max(0, s.startTime + offset),
+        duration: Math.max(1.2, Math.min(4.5, s.duration)),
+        scale: s.suggestedZoomScale,
+        x: s.focusX,
+        y: s.focusY,
+        followCursor: true,
+      });
+    }
+    incrementLocalOps(activeSteps.length);
+    setStatusBanner(`${activeSteps.length} Smart Zoom tutorial diterapkan ke track ZOOM!`);
+  };
+
+  const handleApplyHighlights = () => {
+    const withBox = activeSteps.filter((s) => s.suggestedHighlightBox);
+    if (withBox.length === 0) {
+      setTutErr("Highlight box otomatis hanya tersedia jika video memiliki telemetri kursor.");
+      return;
+    }
+    snapshot();
+    for (const s of withBox) {
+      const hb = s.suggestedHighlightBox!;
+      addTextOverlay({
+        text: s.suggestedAnnotation,
+        startTime: Math.max(0, s.startTime + offset),
+        duration: Math.max(1.2, Math.min(4.0, s.duration)),
+        style: "highlight-box",
+        overlayX: hb.x,
+        overlayY: hb.y,
+        overlayW: hb.w,
+        overlayH: hb.h,
+      });
+    }
+    incrementLocalOps(withBox.length);
+    setStatusBanner(`${withBox.length} Highlight Box & anotasi tutorial ditambahkan!`);
+  };
+
+  const handleApplyIdlePacing = () => {
+    if (!tutReport || tutReport.idleRegions.length === 0) return;
+    snapshot();
+    let added = 0;
+    for (const r of tutReport.idleRegions) {
+      const id = addSpeedRegion(
+        Math.max(0, r.start + offset),
+        Math.max(0, r.end + offset),
+        r.recommendedSpeed
+      );
+      if (id) added++;
+    }
+    incrementLocalOps(added);
+    setStatusBanner(`${added} segmen jeda idle dipercepat non-destruktif (2x+)!`);
+  };
 
   const apply = (patch: Partial<CursorConfig>) => {
     snapshot();
@@ -274,6 +397,118 @@ export const CursorTab: React.FC = () => {
             hint="0 = diam di titik fokus, 1 = selalu di kursor"
             onChange={(v) => update({ zoomFollowStrength: v })}
           />
+        )}
+      </div>
+
+      {/* Tutorial Intelligence (Phase 6 — 100% Local) */}
+      <div className="p-3 rounded-xl bg-[#131826] border border-[#222b40] space-y-2.5">
+        <div className="flex items-center justify-between">
+          <span className="font-semibold text-sky-300 flex items-center gap-1.5 text-xs">
+            <Sparkles className="w-3.5 h-3.5" /> Tutorial Intelligence
+          </span>
+          <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300">
+            Lokal • 0 Token
+          </span>
+        </div>
+        <p className="text-[10px] text-slate-400 leading-relaxed">
+          Segmentasi langkah tutorial, chapter marker, smart zoom, highlight box, dan percepatan jeda idle otomatis dari telemetri kursor (dengan fallback scene visual).
+        </p>
+
+        <button
+          onClick={handleAnalyzeTutorial}
+          disabled={tutBusy}
+          className="w-full py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 text-sky-200 font-semibold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40"
+        >
+          {tutBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+          <span>Analisis Tutorial Sekarang</span>
+        </button>
+
+        {tutErr && (
+          <div className="p-2 rounded bg-rose-500/10 border border-rose-500/30 text-[10px] text-rose-200">
+            {tutErr}
+          </div>
+        )}
+
+        {tutReport && (
+          <div className="space-y-2 pt-1">
+            <div className="flex items-center justify-between text-[10px] px-2 py-1 rounded bg-[#0d1019] border border-[#242e47]">
+              <span className="text-slate-300">
+                Mode:{" "}
+                <strong className={tutReport.sourceMode === "cursor_telemetry" ? "text-emerald-300" : "text-amber-300"}>
+                  {tutReport.sourceMode === "cursor_telemetry" ? "Telemetri Kursor" : "Visual Fallback"}
+                </strong>
+              </span>
+              <span className="text-slate-400">
+                {tutReport.steps.length} langkah • {tutReport.idleRegions.length} idle
+              </span>
+            </div>
+
+            <p className="text-[10px] text-slate-400 leading-snug">{tutReport.note}</p>
+
+            {tutReport.steps.length > 0 && (
+              <div className="max-h-36 overflow-y-auto space-y-1 pr-1">
+                {tutReport.steps.map((s) => {
+                  const checked = selectedStepIds[s.id] !== false;
+                  return (
+                    <div
+                      key={s.id}
+                      className="flex items-center gap-1.5 px-2 py-1 rounded bg-[#0d1019] border border-[#242e47] text-[10px]"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) =>
+                          setSelectedStepIds((prev) => ({ ...prev, [s.id]: e.target.checked }))
+                        }
+                        className="accent-sky-400"
+                      />
+                      <button
+                        onClick={() => setPlayhead(Math.max(0, s.startTime + offset))}
+                        className="flex-1 text-left truncate text-slate-200 hover:text-sky-300 cursor-pointer"
+                        title={`${s.title} (${s.startTime.toFixed(1)}s - ${s.endTime.toFixed(1)}s)`}
+                      >
+                        {s.title}
+                      </button>
+                      <span className="font-mono text-[9px] text-slate-400">
+                        {s.startTime.toFixed(1)}s
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-1.5 pt-1">
+              <button
+                onClick={handleApplyChapters}
+                disabled={activeSteps.length === 0}
+                className="py-1.5 px-2 rounded-lg bg-[#0d1019] hover:bg-[#1a2235] border border-[#242e47] text-[10px] text-sky-200 flex items-center justify-center gap-1 cursor-pointer disabled:opacity-40"
+              >
+                <BookmarkPlus className="w-3 h-3" /> Chapters ({activeSteps.length})
+              </button>
+              <button
+                onClick={handleApplyZooms}
+                disabled={activeSteps.length === 0}
+                className="py-1.5 px-2 rounded-lg bg-[#0d1019] hover:bg-[#1a2235] border border-[#242e47] text-[10px] text-cyan-200 flex items-center justify-center gap-1 cursor-pointer disabled:opacity-40"
+              >
+                <ZoomIn className="w-3 h-3" /> Smart Zoom
+              </button>
+              <button
+                onClick={handleApplyHighlights}
+                disabled={activeSteps.every((s) => !s.suggestedHighlightBox)}
+                className="py-1.5 px-2 rounded-lg bg-[#0d1019] hover:bg-[#1a2235] border border-[#242e47] text-[10px] text-amber-200 flex items-center justify-center gap-1 cursor-pointer disabled:opacity-40"
+              >
+                <SquareDashed className="w-3 h-3" /> Highlight Box
+              </button>
+              <button
+                onClick={handleApplyIdlePacing}
+                disabled={tutReport.idleRegions.length === 0}
+                className="py-1.5 px-2 rounded-lg bg-[#0d1019] hover:bg-[#1a2235] border border-[#242e47] text-[10px] text-emerald-200 flex items-center justify-center gap-1 cursor-pointer disabled:opacity-40"
+              >
+                <FastForward className="w-3 h-3" /> Speed Idle ({tutReport.idleRegions.length})
+              </button>
+            </div>
+          </div>
         )}
       </div>
 

@@ -7,6 +7,7 @@ import type {
   AiSettings,
   AudioFeedbackMemory,
   CursorRecordingResult,
+  CursorSample,
   EditPlan,
   ExportOptions,
   ExportResult,
@@ -20,6 +21,7 @@ import type {
   SmartEditRequest,
   StockBrollResult,
   SystemCapabilities,
+  TutorialAnalysisReport,
   VisionProcessResult,
   VoiceActivityReport,
 } from "../types";
@@ -464,6 +466,18 @@ export async function analyzeVoiceActivity(
   thresholdDb = -32.0
 ): Promise<VoiceActivityReport> {
   return invoke<VoiceActivityReport>("analyze_voice_activity", { path, thresholdDb });
+}
+
+export async function analyzeTutorialIntelligence(
+  mediaPath: string,
+  totalDuration: number,
+  cursorEvents: CursorSample[]
+): Promise<TutorialAnalysisReport> {
+  return invoke<TutorialAnalysisReport>("analyze_tutorial_intelligence", {
+    mediaPath,
+    totalDuration,
+    cursorEvents,
+  });
 }
 
 // --- Phase 3 Bridges: Local SFX/BGM, ONNX Vision Sidecar, Model Manager ---
