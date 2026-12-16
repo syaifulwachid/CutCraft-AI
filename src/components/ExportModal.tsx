@@ -347,6 +347,42 @@ export const ExportModal: React.FC<ExportModalProps> = ({ onClose }) => {
                   <FolderOpen className="w-3 h-3" /> Open Folder
                 </button>
               </div>
+              {result.qc && (
+                <div className="pt-2 mt-1 border-t border-emerald-500/20 space-y-1.5 text-[10px]">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-slate-200">Render Quality Control (FFprobe)</span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded font-bold ${
+                        result.qc.passed
+                          ? "bg-emerald-500/25 text-emerald-200"
+                          : "bg-amber-500/25 text-amber-200"
+                      }`}
+                    >
+                      {result.qc.passed ? "QC PASSED" : "QC WARNING"}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    {result.qc.checks.map((ck) => (
+                      <div
+                        key={ck.name}
+                        className="flex items-center justify-between px-2 py-1 rounded bg-black/25 text-slate-300"
+                      >
+                        <span className="truncate">{ck.name}</span>
+                        <span className={ck.passed ? "text-emerald-300 font-mono" : "text-amber-300 font-mono"}>
+                          {ck.passed ? "✓" : "!"} {ck.detail}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  {result.qc.warnings.length > 0 && (
+                    <div className="text-amber-300 space-y-0.5">
+                      {result.qc.warnings.map((w, i) => (
+                        <div key={i}>⚠ {w}</div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>

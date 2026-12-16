@@ -96,6 +96,8 @@ pub struct ExportResult {
     pub duration_seconds: f64,
     pub file_size_mb: f64,
     pub message: String,
+    #[serde(default)]
+    pub qc: Option<crate::export_qc::ExportQcReport>,
 }
 
 pub fn resolve_binary(app: &AppHandle, name: &str) -> PathBuf {
@@ -905,12 +907,14 @@ pub fn export_project_video(
         let size_mb = std::fs::metadata(output_path)
             .map(|m| (m.len() as f64 / (1024.0 * 1024.0) * 100.0).round() / 100.0)
             .unwrap_or(0.0);
+        let qc = crate::export_qc::validate_exported_video(app, output_path, out_duration, w, h, false, "gif");
         return Ok(ExportResult {
             output_path: output_path.to_string(),
             encoder_used: "GIF High-Quality Palette".to_string(),
             duration_seconds: out_duration,
             file_size_mb: size_mb,
             message: "Animated GIF berhasil diekspor!".to_string(),
+            qc: Some(qc),
         });
     }
 
@@ -962,12 +966,14 @@ pub fn export_project_video(
         let size_mb = std::fs::metadata(output_path)
             .map(|m| (m.len() as f64 / (1024.0 * 1024.0) * 100.0).round() / 100.0)
             .unwrap_or(0.0);
+        let qc = crate::export_qc::validate_exported_video(app, output_path, out_duration, w, h, options.include_audio, "webm");
         return Ok(ExportResult {
             output_path: output_path.to_string(),
             encoder_used: "WebM (VP9 + Opus)".to_string(),
             duration_seconds: out_duration,
             file_size_mb: size_mb,
             message: "WebM berhasil diekspor!".to_string(),
+            qc: Some(qc),
         });
     }
 
@@ -1008,6 +1014,7 @@ pub fn export_project_video(
                 let size_mb = std::fs::metadata(output_path)
                     .map(|m| (m.len() as f64 / (1024.0 * 1024.0) * 100.0).round() / 100.0)
                     .unwrap_or(0.0);
+                let qc = crate::export_qc::validate_exported_video(app, output_path, out_duration, w, h, options.include_audio, "mp4");
                 return Ok(ExportResult {
                     output_path: output_path.to_string(),
                     encoder_used: format!("MP4 • h264_qsv ({})", options.quality),
@@ -1015,6 +1022,7 @@ pub fn export_project_video(
                     file_size_mb: size_mb,
                     message: "Exported successfully using Intel Quick Sync hardware acceleration."
                         .to_string(),
+                    qc: Some(qc),
                 });
             }
         }
@@ -1031,11 +1039,13 @@ pub fn export_project_video(
         .map(|m| (m.len() as f64 / (1024.0 * 1024.0) * 100.0).round() / 100.0)
         .unwrap_or(0.0);
 
+    let qc = crate::export_qc::validate_exported_video(app, output_path, out_duration, w, h, options.include_audio, "mp4");
     Ok(ExportResult {
         output_path: output_path.to_string(),
         encoder_used: format!("MP4 • libx264 ({})", options.quality),
         duration_seconds: out_duration,
         file_size_mb: size_mb,
         message: "Exported successfully using libx264.".to_string(),
+        qc: Some(qc),
     })
 }

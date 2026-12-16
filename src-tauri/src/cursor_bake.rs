@@ -493,6 +493,131 @@ fn draw_spotlight(buf: &mut [u8], w: usize, h: usize, cx: f32, cy: f32, radius: 
     }
 }
 
+struct CursorSprite {
+    w: usize,
+    h: usize,
+    rgba: Vec<u8>,
+}
+
+fn is_png_cursor_style(style: &str) -> bool {
+    matches!(
+        style,
+        "win11-light"
+            | "win11-dark"
+            | "glass-lens"
+            | "pixel-candy"
+            | "pop-coral"
+            | "prism-glow"
+            | "star-sprout"
+            | "studio-ink"
+    )
+}
+
+fn resolve_cursor_png_path(style: &str) -> Option<PathBuf> {
+    let rel = PathBuf::from("cursors").join(style).join("arrow.png");
+    if let Ok(cwd) = std::env::current_dir() {
+        for base in [cwd.join("public"), cwd.join("dist"), cwd.join("..").join("public")] {
+            let cand = base.join(&rel);
+            if cand.exists() {
+                return Some(cand);
+            }
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            for base in [
+                dir.join("public"),
+                dir.join("resources"),
+                dir.join("..").join("..").join("..").join("public"),
+            ] {
+                let cand = base.join(&rel);
+                if cand.exists() {
+                    return Some(cand);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn decode_cursor_sprite(ffmpeg: &Path, style: &str, target_px: usize) -> Option<CursorSprite> {
+    let path = resolve_cursor_png_path(style)?;
+    let dim = target_px.clamp(16, 160);
+    let mut cmd = Command::new(ffmpeg);
+    hide_window(&mut cmd);
+    let out = cmd
+        .args([
+            "-loglevel",
+            "error",
+            "-i",
+            &path.to_string_lossy(),
+            "-vf",
+            &format!("scale={}:{}:flags=lanczos", dim, dim),
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgba",
+            "-",
+        ])
+        .output()
+        .ok()?;
+    if !out.status.success() || out.stdout.len() != dim * dim * 4 {
+        return None;
+    }
+    Some(CursorSprite {
+        w: dim,
+        h: dim,
+        rgba: out.stdout,
+    })
+}
+
+fn blit_sprite(
+    buf: &mut [u8],
+    w: usize,
+    h: usize,
+    sprite: &CursorSprite,
+    dst_x: f32,
+    dst_y: f32,
+    alpha: f32,
+    dirty: &mut DirtyBox,
+) {
+    let x0 = dst_x.round() as i32;
+    let y0 = dst_y.round() as i32;
+    dirty.include(
+        x0,
+        y0,
+        x0 + sprite.w as i32,
+        y0 + sprite.h as i32,
+        w as i32,
+        h as i32,
+    );
+    for sy in 0..sprite.h {
+        let py = y0 + sy as i32;
+        if py < 0 || py >= h as i32 {
+            continue;
+        }
+        for sx in 0..sprite.w {
+            let px = x0 + sx as i32;
+            if px < 0 || px >= w as i32 {
+                continue;
+            }
+            let si = (sy * sprite.w + sx) * 4;
+            let sa = (sprite.rgba[si + 3] as f32 / 255.0) * alpha;
+            if sa > 0.005 {
+                blend_px(
+                    buf,
+                    w,
+                    h,
+                    px,
+                    py,
+                    [sprite.rgba[si], sprite.rgba[si + 1], sprite.rgba[si + 2]],
+                    sa,
+                );
+            }
+        }
+    }
+}
+
 /// Renders the animated cursor overlay for the concatenated main video track into a temporary
 /// lossless RGBA `.mov` file. Returns `Ok(None)` if cursor is disabled or no main clip has cursor samples.
 pub fn render_cursor_overlay(
@@ -612,6 +737,12 @@ pub fn render_cursor_overlay(
     let ripple_dur = cfg.ripple_duration.max(0.15);
     let is_spotlight = cfg.style == "spotlight";
     let total_frames = ((total_dur * fps).ceil() as usize).max(1);
+    let png_sprite: Option<CursorSprite> = if is_png_cursor_style(&cfg.style) {
+        let sprite_px = (28.0 * cfg.scale as f32 * res_scale).round() as usize;
+        decode_cursor_sprite(ffmpeg, &cfg.style, sprite_px)
+    } else {
+        None
+    };
 
     let write_res: Result<(), String> = (|| {
         for f in 0..total_frames {
@@ -693,7 +824,20 @@ pub fn render_cursor_overlay(
                             }
                         }
 
-                        // Cursor body by style
+                        // Cursor body by style (PNG sprite pack if available, otherwise crisp vector)
+                        if let Some(ref sp) = png_sprite {
+                            let tip_ratio = if cfg.style.starts_with("win11") { 2.0 / 28.0 } else { 4.0 / 28.0 };
+                            blit_sprite(
+                                &mut frame_buf,
+                                wu,
+                                hu,
+                                sp,
+                                cx - sp.w as f32 * tip_ratio,
+                                cy - sp.h as f32 * tip_ratio,
+                                body_alpha,
+                                &mut dirty,
+                            );
+                        } else {
                         match cfg.style.as_str() {
                             "ring" => {
                                 let rad = 14.0 * final_scale;
@@ -815,6 +959,7 @@ pub fn render_cursor_overlay(
                                     &mut dirty,
                                 );
                             }
+                        }
                         }
                     }
                 }

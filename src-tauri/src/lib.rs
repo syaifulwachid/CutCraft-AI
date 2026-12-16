@@ -2,6 +2,7 @@ mod ai;
 mod ai_worker;
 mod cursor_bake;
 mod cursor_tracker;
+mod export_qc;
 mod media;
 mod project;
 mod publish;

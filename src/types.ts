@@ -339,12 +339,36 @@ export interface ExportOptions {
   rangeEnd: number | null;
 }
 
+export interface QcCheckItem {
+  name: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface ExportQcReport {
+  passed: boolean;
+  fileExists: boolean;
+  fileSizeBytes: number;
+  actualDurationSec: number;
+  expectedDurationSec: number;
+  durationDiffSec: number;
+  width: number;
+  height: number;
+  fps: number;
+  videoCodec: string;
+  hasAudio: boolean;
+  audioCodec: string;
+  warnings: string[];
+  checks: QcCheckItem[];
+}
+
 export interface ExportResult {
   outputPath: string;
   encoderUsed: string;
   durationSeconds: number;
   fileSizeMb: number;
   message: string;
+  qc?: ExportQcReport;
 }
 
 export type AiProvider = "ollama" | "anthropic" | "gemini" | "openai";

@@ -1,38 +1,38 @@
 # CutCraft AI — Offline AI-Native Video Editor & Screen Tutorial Maker
 
-**CutCraft AI** adalah aplikasi desktop Windows yang ringan, borderless, dan 100% offline-first untuk merekam layar tutorial software serta mengedit video berbasis kolaborasi **Human + AI** secara **non-destruktif** dan **hemat token**.
+**CutCraft AI** adalah aplikasi desktop Windows yang ringan, borderless, dan 100% *local-first* untuk merekam layar tutorial software serta mengedit video berbasis kolaborasi **Human + AI** secara **non-destruktif** dan **hemat token**.
 
-Dibangun menggunakan **Rust + Tauri v2 + React/TypeScript + Bundled FFmpeg (Intel Quick Sync) + On-Demand Python ONNX Sidecar**.
+Dibangun menggunakan **Rust + Tauri v2 + React 19 + TypeScript + Zustand + Bundled FFmpeg/FFprobe (Intel Quick Sync & CPU Fallback) + On-Demand Python ONNX Sidecar**.
 
 ---
 
-## Fitur Utama
+## Fitur Utama (v0.2.0)
 
-### 1. Screen Tutorial & Interactive Canvas (Terinspirasi OpenScreen, Sous Chef & Klipt)
-- **Built-in Screen + Webcam PiP Recorder** dengan **Native Windows 60Hz Global Cursor Telemetry** (Win32 `GetCursorPos` + `GetAsyncKeyState`).
-- **Animated Smooth Cursor & Click Ripples:** 4 gaya kursor (*macOS, Cyan Pointer, Focus Ring, Spotlight*), smoothing gerakan, efek ripple & bounce di setiap klik mouse.
-- **Smart Auto-Zoom In / Follow Cursor / Zoom Out:** Otomatis mengelompokkan klik mouse menjadi blok zoom halus di track khusus `ZOOM`, lengkap dengan draggable **Target Crosshair**.
-- **Screen Frame Studio:** 7 preset Wallpaper/Gradient Frame, Padding, Rounded Corners, dan Soft Drop Shadow.
-- **100% Direct Interactive Canvas Control:** Klik, drag pindah posisi, dan resize lewat 4 titik handle sudut langsung di Preview untuk semua objek (**Highlight Box, Pointer Arrow, Keyboard Shortcut Keycaps `Ctrl + S`, Kinetic Title, Lower Third, Callout Pill, Stat Counter, Step Checklist**).
-- **Full-Width Resizable Timeline:** Synchronized vertical & horizontal scroll, sticky time ruler & track headers, **Magnetic Clip Snapping**, **Close Gaps**, Undo/Redo (`Ctrl+Z`/`Ctrl+Y`), Split (`Ctrl+B`), Duplicate (`Ctrl+D`).
-- **Voiceover di Playhead & 1-Click Studio Sound Enhance:** Rekam narasi langsung di playhead + pembersih noise mic & broadcast loudness (`highpass + afftdn + acompressor + loudnorm`) secara lokal.
+### 1. Native Screen Recorder & Cursor Intelligence
+- **Standalone Always-On-Top Floating Recorder HUD (`Ctrl+R`)** dengan pemilihan monitor langsung, **3-second countdown timer**, mikrofon, dan perekaman FFmpeg `gdigrab` (`-draw_mouse 0`) tanpa *double cursor* dan tanpa banner *window sharing*.
+- **Native Windows 60Hz Global Cursor Telemetry** (Win32 `GetCursorPos` + `GetAsyncKeyState`) + **Smart Auto-Zoom** otomatis dari cluster klik mouse.
+- **15 Model Kursor Animasi** (termasuk *Windows 11 Concept Light & Dark*, *Classic*, *Windows*, *Glass*, *Prism*, *Coral*, *Pixel*, *Star*, *Ink*, *Accent*, *Ring*, *Dot*, *Crosshair*, *Spotlight*) dengan pengaturan lengkap (ukuran, smoothing, motion blur, opasitas, click ripple, click bounce, hide-when-idle, shadow, warna, dan kekuatan *Smart Zoom Follow*) — dirender live di preview dan di-bake saat export.
 
-### 2. 10-Repo AI Editing Suite (Hemat 70–95% Token / 0 Token Mode Lokal)
-1. **Auto Rough Cut (0 Token)** — Deteksi & potong jeda diam otomatis via FFmpeg lokal.
-2. **Smart B-Roll Manager** — Indeks folder B-Roll lokal offline + pencarian gratis Pexels/Pixabay + `yt-dlp` clipper.
-3. **HTML Motion Graphics Engine** — 9 template animasi live berbasis Brand Style Guide.
-4. **Interactive Storyboard Review** — Review ide visual (*Accept / Revise / Reject*) sebelum dieksekusi ke timeline.
-5. **Reverse Any Video (Style Cloner • 0 Token)** — Ekstrak palet warna & pacing dari video referensi lokal.
-6. **Screen Recorder + Auto-Zoom** — Rekaman layar 60Hz + auto-zoom klik mouse.
-7. **Eye Contact Correction** — Python/OpenCV local gaze-lift worker.
-8. **One-Click Rotoscoping (`RobustVideoMatting ONNX`)** — Teks di belakang subjek secara lokal (CPU/DirectML) via **AI Models Manager**.
-9. **Local SFX Studio (0 Token)** — Sintesis efek suara instan & auto-sync ke semua Motion Graphics.
-10. **Mood-Aware Local BGM + Iterative Feedback Memory (0 Token)** — Musik latar bebas copyright sesuai mood.
-- **Built-in Dual-Mode AI Chat:** Mendukung **Ollama (100% Offline, 0 biaya)** maupun **BYOK Cloud API** (Anthropic Claude, Google Gemini, OpenAI).
+### 2. Composition Studio & Interactive Canvas
+- **8 Preset Aspect Ratio** (`Auto`, `16:9`, `9:16`, `1:1`, `4:3`, `4:5`, `16:10`, `10:16`) & **5 Gaya Device Mockup Frame** (`None`, `Window`, `Laptop`, `Phone`, `Monitor`) dengan pilihan **Frame Theme** `Light`/`Dark`.
+- **Background Studio:** `Image` (18 wallpaper HD bawaan + unggah gambar custom), `Gradient`, `Color`, serta **4 mode animasi** (`None`, `Drift`, `Aurora`, `Waves`).
+- **Light & Dark UI Theme** dengan isolasi penuh area preview video dan kontras tombol tajam.
+- **100% Direct Interactive Canvas Control:** Drag & resize langsung untuk **Highlight Box, Pointer Arrow, Keyboard Keycaps (`Ctrl + S`), Kinetic Title, Lower Third, Callout Pill, Stat Counter, Step Checklist, dan Behind-Subject Text** — diekspor secara **WYSIWYG** ke PNG transparan beresolusi penuh.
 
-### 3. Pro Export Studio
-- **Format:** **MP4 (H.264 / Intel Quick Sync `h264_qsv`)**, **Animated GIF (2-pass Palettegen)**, dan **WebM (VP9 + Opus)**.
-- **Resolusi & FPS:** `4K`, `1080p`, `720p`, `9:16 Shorts` • `24 / 30 / 60 fps` • Quality presets (`Ultra / High / Balanced / Web`) • **Custom Export Range** • Baking Zoom In/Out & Highlight Box.
+### 3. Non-Destructive Multi-Track Timeline & Templates
+- **Timeline Compact Multi-Track** (`CUT`, `SPEED`, `ZOOM`, `ANNOT`, `V2`, `V1`, `A1`, `A2`) dengan **Non-Destructive Cut & Speed Regions (`0.1×–16×`)**, pointer-based drag & drop media dari Media Bin, perpindahan lane vertikal, magnetic snapping, close gaps, `Ctrl+Scroll` zoom timeline, Undo/Redo, dan **Keyboard Shortcuts (`?`)**.
+- **Template Proyek Siap Pakai** (*Full Feature Showcase*, *Tutorial Layar Cepat*, *Shorts 9:16*, *Proyek Kosong*) dengan media demo lokal via FFmpeg.
+
+### 4. Local-First AI Suite & Publishing Studio
+- **Auto Rough Cut (0 Token)** → membuat Cut Regions non-destruktif dari deteksi jeda diam FFmpeg.
+- **Smart B-Roll Manager & `yt-dlp` Clipper** — indeks folder lokal, Pexels/Pixabay, dan unduhan YouTube otomatis dalam 3 mode (**Video + Audio MP4**, **Video Saja MP4**, **MP3 Saja**).
+- **Reverse Style Cloner (0 Token)**, **Interactive Storyboard**, **Voiceover + Studio Sound Enhance**, **Local SFX & Mood BGM Generator**, serta **On-Demand Python ONNX Sidecar** (*RobustVideoMatting Rotoscoping* & *Eye Contact Correction*).
+- **YouTube & LinkedIn Publish Studio:** Riset keyword autocomplete YouTube gratis (0 API key), generator judul/deskripsi/auto-chapters/tags dengan validator batas platform, ekstraksi thumbnail 1280×720, ekspor `.srt`, dan Publishing Kit.
+- **Dual-Mode AI Chat:** Mendukung **Ollama (100% Offline)** dan **BYOK Cloud API** (Anthropic Claude, Google Gemini, OpenAI).
+- **Custom Media Storage Folder:** Bebas diarahkan ke Drive D (mis. `D:\CutCraftAI`) melalui Settings.
+
+### 5. Pro Export Studio + Render Quality Control (QC)
+- **Format:** **MP4 (H.264 / Intel QSV & libx264)**, **Animated GIF (2-pass Palettegen)**, **WebM (VP9 + Opus)**, `4K / 1080p / 720p / 9:16`, Custom Range, WYSIWYG overlay compositing, cursor baking, dan **Post-Render FFprobe Quality Control (QC)** otomatis.
 
 ---
 
@@ -41,7 +41,7 @@ Dibangun menggunakan **Rust + Tauri v2 + React/TypeScript + Bundled FFmpeg (Inte
 ### Prasyarat
 - **Rust & Cargo** (`rustc >= 1.80`)
 - **Node.js** (`>= 20`)
-- **Python 3** (opsional, untuk ONNX Vision Sidecar: Rotoscoping & Eye Correction)
+- **Python 3** (opsional, untuk ONNX Vision Sidecar)
 
 ### Langkah Instalasi
 ```powershell
@@ -54,10 +54,14 @@ npm.cmd install
 # 2. Unduh & bundel FFmpeg + FFprobe otomatis ke src-tauri/bin/
 powershell -ExecutionPolicy Bypass -File .\scripts\setup-ffmpeg.ps1
 
-# 3. Jalankan mode development
+# 3. Jalankan unit tests
+node --test tests/regions.test.mjs
+cd src-tauri && cargo test && cd ..
+
+# 4. Jalankan mode development
 npm.cmd run tauri dev
 
-# 4. Build standalone release executable (.exe)
+# 5. Build standalone release executable (.exe)
 npm.cmd run tauri build -- --no-bundle
 ```
 
