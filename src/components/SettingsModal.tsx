@@ -1,7 +1,7 @@
 import React, { useState } from "react";
-import { CheckCircle2, Cloud, Cpu, Loader2, RefreshCw, X, XCircle } from "lucide-react";
+import { CheckCircle2, Cloud, Cpu, FolderOpen, HardDrive, Loader2, RefreshCw, RotateCcw, X, XCircle } from "lucide-react";
 import type { AiProvider, AiSettings, OllamaStatus } from "../types";
-import { checkOllama, saveAiSettings } from "../lib/tauriBridge";
+import { checkOllama, pickFolder, saveAiSettings } from "../lib/tauriBridge";
 
 interface SettingsModalProps {
   settings: AiSettings;
@@ -262,6 +262,48 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onSave, 
               </div>
             </div>
           )}
+
+          {/* Custom Media Storage Folder (Save Drive C Space) */}
+          <div className="p-4 rounded-xl bg-[#0d1019] border border-[#21293d] space-y-2.5 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <div className="font-semibold text-slate-200 flex items-center gap-1.5">
+                <HardDrive className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Lokasi Penyimpanan Media (Recordings, B-Roll, Template, Audio)</span>
+              </div>
+              {draft.storageDir && (
+                <button
+                  type="button"
+                  onClick={() => setDraft({ ...draft, storageDir: "" })}
+                  className="flex items-center gap-1 text-[10px] text-slate-400 hover:text-amber-300 cursor-pointer"
+                  title="Kembalikan ke folder default Videos/CutCraftAI"
+                >
+                  <RotateCcw className="w-3 h-3" /> Default
+                </button>
+              )}
+            </div>
+            <p className="text-[10px] text-slate-400">
+              Arahkan ke Drive D (mis. <code className="text-sky-300">D:\CutCraftAI</code>) agar hasil rekaman, klip YouTube, dan media proyek tidak memenuhi Drive C.
+            </p>
+            <div className="flex items-center gap-2">
+              <input
+                value={draft.storageDir ?? ""}
+                onChange={(e) => setDraft({ ...draft, storageDir: e.target.value })}
+                placeholder="Default: Videos\CutCraftAI (Drive C)"
+                className="flex-1 bg-[#151a28] border border-[#252e45] rounded-lg px-2.5 py-1.5 text-xs text-white font-mono outline-none"
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  const chosen = await pickFolder("Pilih Folder Penyimpanan CutCraft AI (mis. D:\\CutCraftAI)");
+                  if (chosen) setDraft((d) => ({ ...d, storageDir: chosen }));
+                }}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-[11px] font-medium shrink-0 cursor-pointer"
+              >
+                <FolderOpen className="w-3.5 h-3.5" />
+                <span>Pilih Folder</span>
+              </button>
+            </div>
+          </div>
 
           {/* Optional Free Stock B-Roll Keys */}
           <div className="p-4 rounded-xl bg-[#0d1019] border border-[#21293d] space-y-2.5 text-xs">

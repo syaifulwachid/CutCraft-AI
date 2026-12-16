@@ -1,8 +1,43 @@
 import React, { useState } from "react";
-import { Check, Loader2, Palette, Sparkles, Wand2 } from "lucide-react";
+import {
+  AppWindow,
+  Check,
+  ImagePlus,
+  Laptop,
+  Loader2,
+  Monitor,
+  Palette,
+  SlidersHorizontal,
+  Smartphone,
+  Sparkles,
+  SquareDashed,
+  Wand2,
+} from "lucide-react";
 import { useEditorStore } from "../store/useEditorStore";
-import { analyzeReferenceStyle, pickSingleVideoFile } from "../lib/tauriBridge";
-import type { OverlayStyle } from "../types";
+import { analyzeReferenceStyle, pickMediaFiles, pickSingleVideoFile } from "../lib/tauriBridge";
+import type { AspectPreset, BgAnimation, BgMode, DeviceFrameStyle, OverlayStyle } from "../types";
+
+const BG_IMAGES = Array.from({ length: 18 }, (_, i) => `/wallpapers/bg-${String(i + 1).padStart(2, "0")}.jpg`);
+const SOLID_SWATCHES = ["#0f172a", "#18181b", "#1e1b4b", "#064e3b", "#4c1d95", "#f8fafc", "#e2e8f0", "#fef3c7"];
+
+const ASPECT_PRESETS: { id: AspectPreset; label: string; w: number; h: number }[] = [
+  { id: "auto", label: "Auto", w: 1920, h: 1080 },
+  { id: "16:9", label: "16:9", w: 1920, h: 1080 },
+  { id: "9:16", label: "9:16", w: 1080, h: 1920 },
+  { id: "1:1", label: "1:1", w: 1080, h: 1080 },
+  { id: "4:3", label: "4:3", w: 1440, h: 1080 },
+  { id: "4:5", label: "4:5", w: 1080, h: 1350 },
+  { id: "16:10", label: "16:10", w: 1920, h: 1200 },
+  { id: "10:16", label: "10:16", w: 1200, h: 1920 },
+];
+
+const DEVICE_STYLES: { id: DeviceFrameStyle; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+  { id: "none", label: "None", icon: SquareDashed },
+  { id: "window", label: "Window", icon: AppWindow },
+  { id: "laptop", label: "Laptop", icon: Laptop },
+  { id: "phone", label: "Phone", icon: Smartphone },
+  { id: "monitor", label: "Monitor", icon: Monitor },
+];
 
 const MG_TEMPLATES: {
   style: OverlayStyle;
@@ -58,11 +93,12 @@ const MG_TEMPLATES: {
 export const StyleClonerTab: React.FC = () => {
   const styleGuide = useEditorStore((s) => s.project.styleGuide);
   const canvasFrame = useEditorStore((s) => s.project.canvasFrame);
-  const cursorConfig = useEditorStore((s) => s.project.cursorConfig);
+  const projWidth = useEditorStore((s) => s.project.width);
+  const projHeight = useEditorStore((s) => s.project.height);
+  const setProjectResolution = useEditorStore((s) => s.setProjectResolution);
   const addTextOverlay = useEditorStore((s) => s.addTextOverlay);
   const updateStyleGuide = useEditorStore((s) => s.updateStyleGuide);
   const updateCanvasFrame = useEditorStore((s) => s.updateCanvasFrame);
-  const updateCursorConfig = useEditorStore((s) => s.updateCursorConfig);
   const referenceStyle = useEditorStore((s) => s.referenceStyle);
   const setReferenceStyle = useEditorStore((s) => s.setReferenceStyle);
   const incrementLocalOps = useEditorStore((s) => s.incrementLocalOps);
@@ -110,38 +146,247 @@ export const StyleClonerTab: React.FC = () => {
 
   return (
     <div className="flex-1 overflow-y-auto p-3 space-y-4 text-xs">
-      {/* Screen Recording Frame Studio (OpenScreen / Klipt Style) */}
-      <div className="p-3 rounded-xl bg-[#131826] border border-sky-500/30 space-y-2.5">
-        <div className="font-semibold text-sky-300 flex items-center justify-between">
-          <span>Screen Tutorial Frame (OpenScreen)</span>
-          <span className="text-[9px] px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300">Live</span>
+      {/* Composition Studio: Aspect Ratio, Device Mockup Frame, Theme & Wallpaper */}
+      <div className="p-3 rounded-xl bg-[#131826] border border-[#232b40] space-y-3">
+        <div className="font-semibold text-white flex items-center justify-between">
+          <span className="flex items-center gap-1.5">
+            <SlidersHorizontal className="w-3.5 h-3.5 text-emerald-400" />
+            <span>Composition</span>
+          </span>
+          <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-medium">
+            Live
+          </span>
         </div>
 
+        {/* Aspect Ratio 4x2 Grid */}
         <div className="grid grid-cols-4 gap-1.5">
-          {WALLPAPERS.map((wp) => (
-            <button
-              key={wp.id}
-              onClick={() => updateCanvasFrame({ wallpaper: wp.id })}
-              className={`p-1 rounded-lg border text-center cursor-pointer transition ${
-                canvasFrame.wallpaper === wp.id
-                  ? "border-amber-400 ring-1 ring-amber-400/50"
-                  : "border-[#252f46] hover:border-slate-500"
-              }`}
-            >
-              <div
-                style={{ background: wp.css }}
-                className="h-5 w-full rounded mb-1 border border-white/10"
-              />
-              <div className="text-[9px] text-slate-300 truncate">{wp.label}</div>
-            </button>
-          ))}
+          {ASPECT_PRESETS.map((ap) => {
+            const active = (canvasFrame.aspectPreset ?? "auto") === ap.id;
+            return (
+              <button
+                key={ap.id}
+                onClick={() => {
+                  updateCanvasFrame({ aspectPreset: ap.id });
+                  setProjectResolution(ap.w, ap.h);
+                }}
+                className={`py-1.5 rounded-lg border text-[11px] font-medium transition cursor-pointer ${
+                  active
+                    ? "bg-emerald-500/15 border-emerald-500 text-emerald-400"
+                    : "bg-[#0d1019] border-[#232b40] text-slate-300 hover:border-slate-500"
+                }`}
+              >
+                {ap.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Original Resolution Readout */}
+        <div className="space-y-1">
+          <div className="text-[10px] text-slate-400">Output Canvas</div>
+          <div className="w-full py-1.5 px-2.5 rounded-lg bg-[#0d1019] border border-[#232b40] text-center text-[11px] font-mono text-slate-300">
+            {canvasFrame.aspectPreset && canvasFrame.aspectPreset !== "auto"
+              ? `${canvasFrame.aspectPreset} · `
+              : ""}
+            {projWidth}×{projHeight}
+          </div>
+        </div>
+
+        {/* Device Frame Style Selector */}
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-[10px]">
+            <span className="text-slate-300 font-medium">Style</span>
+            <span className="text-slate-400 capitalize">{canvasFrame.deviceStyle ?? "none"}</span>
+          </div>
+          <div className="grid grid-cols-5 gap-1.5">
+            {DEVICE_STYLES.map((ds) => {
+              const Icon = ds.icon;
+              const active = (canvasFrame.deviceStyle ?? "none") === ds.id;
+              return (
+                <button
+                  key={ds.id}
+                  onClick={() => updateCanvasFrame({ deviceStyle: ds.id })}
+                  title={ds.label}
+                  className={`h-9 rounded-lg border flex items-center justify-center transition cursor-pointer ${
+                    active
+                      ? "bg-emerald-500/15 border-emerald-500 text-emerald-400"
+                      : "bg-[#0d1019] border-[#232b40] text-slate-400 hover:text-white hover:border-slate-500"
+                  }`}
+                >
+                  <Icon className="w-4 h-4" />
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Device Frame Theme (Light / Dark) */}
+        <div className="space-y-1.5">
+          <div className="text-[10px] text-slate-300 font-medium">Frame Theme</div>
+          <div className="grid grid-cols-2 gap-1.5">
+            {(["light", "dark"] as const).map((th) => {
+              const active = (canvasFrame.deviceTheme ?? "light") === th;
+              return (
+                <button
+                  key={th}
+                  onClick={() => updateCanvasFrame({ deviceTheme: th })}
+                  className={`py-1.5 rounded-lg border text-[11px] font-medium capitalize transition cursor-pointer ${
+                    active
+                      ? "bg-emerald-500/15 border-emerald-500 text-emerald-400"
+                      : "bg-[#0d1019] border-[#232b40] text-slate-400 hover:text-white"
+                  }`}
+                >
+                  {th}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Background Mode: Image | Gradient | Color + Animation */}
+        <div className="space-y-2 pt-1 border-t border-[#1e2638]">
+          <div className="text-[10px] text-slate-300 font-semibold">Background</div>
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#0d1019] border border-[#232b40]">
+            {(
+              [
+                { id: "image", label: "Image" },
+                { id: "gradient", label: "Gradient" },
+                { id: "color", label: "Color" },
+              ] as { id: BgMode; label: string }[]
+            ).map((bm) => {
+              const active = (canvasFrame.bgMode ?? "gradient") === bm.id;
+              return (
+                <button
+                  key={bm.id}
+                  onClick={() => updateCanvasFrame({ bgMode: bm.id })}
+                  className={`py-1 rounded-lg text-[11px] font-medium transition cursor-pointer ${
+                    active
+                      ? "bg-[#1a2234] text-white shadow-xs"
+                      : "text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  {bm.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {(canvasFrame.bgMode ?? "gradient") === "image" && (
+            <div className="grid grid-cols-6 gap-1.5">
+              <button
+                onClick={async () => {
+                  const files = await pickMediaFiles();
+                  const img = files.find((f) => /\.(png|jpe?g|webp)$/i.test(f));
+                  if (img) updateCanvasFrame({ bgMode: "image", bgImage: img });
+                }}
+                title="Pilih gambar background custom"
+                className="aspect-square rounded-lg border border-dashed border-[#334155] hover:border-emerald-400 flex items-center justify-center text-slate-400 hover:text-emerald-400 transition cursor-pointer"
+              >
+                <ImagePlus className="w-4 h-4" />
+              </button>
+              {BG_IMAGES.map((src) => {
+                const active = canvasFrame.bgImage === src;
+                return (
+                  <button
+                    key={src}
+                    onClick={() => updateCanvasFrame({ bgMode: "image", bgImage: src })}
+                    className={`aspect-square rounded-lg overflow-hidden border transition cursor-pointer ${
+                      active
+                        ? "border-emerald-400 ring-2 ring-emerald-400/60"
+                        : "border-white/10 hover:border-slate-400"
+                    }`}
+                  >
+                    <img src={src} alt="" className="w-full h-full object-cover" loading="lazy" />
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {(canvasFrame.bgMode ?? "gradient") === "gradient" && (
+            <div className="grid grid-cols-4 gap-1.5">
+              {WALLPAPERS.map((wp) => (
+                <button
+                  key={wp.id}
+                  onClick={() => updateCanvasFrame({ bgMode: "gradient", wallpaper: wp.id })}
+                  className={`p-1 rounded-lg border text-center cursor-pointer transition ${
+                    canvasFrame.wallpaper === wp.id
+                      ? "border-emerald-400 ring-1 ring-emerald-400/50"
+                      : "border-[#252f46] hover:border-slate-500"
+                  }`}
+                >
+                  <div
+                    style={{ background: wp.css }}
+                    className="h-5 w-full rounded mb-1 border border-white/10"
+                  />
+                  <div className="text-[9px] text-slate-300 truncate">{wp.label}</div>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {(canvasFrame.bgMode ?? "gradient") === "color" && (
+            <div className="space-y-2">
+              <div className="flex items-center gap-2">
+                <input
+                  type="color"
+                  value={canvasFrame.bgColor ?? "#0f172a"}
+                  onChange={(e) => updateCanvasFrame({ bgMode: "color", bgColor: e.target.value })}
+                  className="w-10 h-7 rounded bg-transparent cursor-pointer"
+                />
+                <span className="text-[11px] font-mono text-slate-300">{canvasFrame.bgColor ?? "#0f172a"}</span>
+              </div>
+              <div className="grid grid-cols-8 gap-1">
+                {SOLID_SWATCHES.map((hex) => (
+                  <button
+                    key={hex}
+                    onClick={() => updateCanvasFrame({ bgMode: "color", bgColor: hex })}
+                    style={{ backgroundColor: hex }}
+                    className={`h-6 rounded border cursor-pointer ${
+                      canvasFrame.bgColor === hex ? "border-emerald-400 ring-1 ring-emerald-400" : "border-white/20"
+                    }`}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Background Animation */}
+          <div className="space-y-1">
+            <div className="text-[10px] text-slate-300 font-medium">Animation</div>
+            <div className="grid grid-cols-4 gap-1.5">
+              {(
+                [
+                  { id: "none", label: "None" },
+                  { id: "drift", label: "Drift" },
+                  { id: "aurora", label: "Aurora" },
+                  { id: "waves", label: "Waves" },
+                ] as { id: BgAnimation; label: string }[]
+              ).map((an) => {
+                const active = (canvasFrame.bgAnimation ?? "none") === an.id;
+                return (
+                  <button
+                    key={an.id}
+                    onClick={() => updateCanvasFrame({ bgAnimation: an.id })}
+                    className={`py-1.5 rounded-lg border text-[10px] font-medium transition cursor-pointer ${
+                      active
+                        ? "bg-emerald-500/15 border-emerald-500 text-emerald-400"
+                        : "bg-[#0d1019] border-[#232b40] text-slate-400 hover:text-white"
+                    }`}
+                  >
+                    {an.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
 
         <div className="grid grid-cols-2 gap-2 text-[10px]">
           <div>
             <div className="flex justify-between text-slate-400 mb-0.5">
               <span>Padding</span>
-              <span className="font-mono text-sky-400">{Math.round(canvasFrame.padding * 100)}%</span>
+              <span className="font-mono text-emerald-400">{Math.round(canvasFrame.padding * 100)}%</span>
             </div>
             <input
               type="range"
@@ -150,13 +395,13 @@ export const StyleClonerTab: React.FC = () => {
               step={0.01}
               value={canvasFrame.padding}
               onChange={(e) => updateCanvasFrame({ padding: Number(e.target.value) })}
-              className="w-full accent-sky-500"
+              className="w-full accent-emerald-500"
             />
           </div>
           <div>
             <div className="flex justify-between text-slate-400 mb-0.5">
               <span>Rounded</span>
-              <span className="font-mono text-sky-400">{canvasFrame.borderRadius}px</span>
+              <span className="font-mono text-emerald-400">{canvasFrame.borderRadius}px</span>
             </div>
             <input
               type="range"
@@ -165,7 +410,7 @@ export const StyleClonerTab: React.FC = () => {
               step={2}
               value={canvasFrame.borderRadius}
               onChange={(e) => updateCanvasFrame({ borderRadius: Number(e.target.value) })}
-              className="w-full accent-sky-500"
+              className="w-full accent-emerald-500"
             />
           </div>
         </div>
@@ -176,108 +421,7 @@ export const StyleClonerTab: React.FC = () => {
             type="checkbox"
             checked={canvasFrame.shadow}
             onChange={(e) => updateCanvasFrame({ shadow: e.target.checked })}
-            className="accent-sky-500"
-          />
-        </label>
-      </div>
-
-      {/* Mouse & Cursor Animation Studio (OpenScreen Style) */}
-      <div className="p-3 rounded-xl bg-[#131826] border border-cyan-500/30 space-y-2.5">
-        <div className="flex items-center justify-between">
-          <span className="font-semibold text-cyan-300">Cursor & Click Animation</span>
-          <label className="flex items-center gap-1.5 text-[10px] text-slate-300 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={cursorConfig.enabled}
-              onChange={(e) => updateCursorConfig({ enabled: e.target.checked })}
-              className="accent-cyan-400"
-            />
-            <span>Aktif</span>
-          </label>
-        </div>
-
-        <div className="grid grid-cols-4 gap-1 text-[10px]">
-          {(
-            [
-              { id: "macos", label: "macOS" },
-              { id: "pointer", label: "Cyan" },
-              { id: "ring", label: "Ring" },
-              { id: "spotlight", label: "Spot" },
-            ] as const
-          ).map((st) => (
-            <button
-              key={st.id}
-              onClick={() => updateCursorConfig({ style: st.id })}
-              className={`py-1 rounded border cursor-pointer ${
-                cursorConfig.style === st.id
-                  ? "bg-cyan-500/20 border-cyan-400 text-cyan-200 font-semibold"
-                  : "bg-[#0d1019] border-[#232b40] text-slate-400"
-              }`}
-            >
-              {st.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="grid grid-cols-2 gap-2 text-[10px]">
-          <div>
-            <div className="flex justify-between text-slate-400 mb-0.5">
-              <span>Cursor Size</span>
-              <span className="font-mono text-cyan-300">{cursorConfig.scale.toFixed(2)}x</span>
-            </div>
-            <input
-              type="range"
-              min={0.8}
-              max={2.4}
-              step={0.05}
-              value={cursorConfig.scale}
-              onChange={(e) => updateCursorConfig({ scale: Number(e.target.value) })}
-              className="w-full accent-cyan-400"
-            />
-          </div>
-          <div>
-            <div className="flex justify-between text-slate-400 mb-0.5">
-              <span>Smoothness</span>
-              <span className="font-mono text-cyan-300">{Math.round(cursorConfig.smoothness * 100)}%</span>
-            </div>
-            <input
-              type="range"
-              min={0.1}
-              max={1.0}
-              step={0.05}
-              value={cursorConfig.smoothness}
-              onChange={(e) => updateCursorConfig({ smoothness: Number(e.target.value) })}
-              className="w-full accent-cyan-400"
-            />
-          </div>
-        </div>
-
-        <div className="flex items-center justify-between text-[11px] text-slate-300">
-          <label className="flex items-center gap-1.5 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={cursorConfig.clickRipple}
-              onChange={(e) => updateCursorConfig({ clickRipple: e.target.checked })}
-              className="accent-cyan-400"
-            />
-            <span>Click Ripple</span>
-          </label>
-          <input
-            type="color"
-            value={cursorConfig.rippleColor}
-            onChange={(e) => updateCursorConfig({ rippleColor: e.target.value })}
-            className="w-7 h-5 rounded bg-transparent cursor-pointer"
-            title="Warna ripple & pointer"
-          />
-        </div>
-
-        <label className="flex items-center justify-between text-[11px] text-slate-300 cursor-pointer">
-          <span>Camera Follow Cursor saat Zoom</span>
-          <input
-            type="checkbox"
-            checked={cursorConfig.followCursorOnZoom}
-            onChange={(e) => updateCursorConfig({ followCursorOnZoom: e.target.checked })}
-            className="accent-cyan-400"
+            className="accent-emerald-500"
           />
         </label>
       </div>

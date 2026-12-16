@@ -24,6 +24,7 @@ import {
   getClipEndTime,
 } from "../types";
 import { MotionGraphicsRenderer } from "./MotionGraphicsRenderer";
+import { findCutAt, hasRegions, mergeCuts, outputDuration, projectTimelineEnd, speedAt } from "../lib/regions";
 import { CursorOverlay, sampleSmoothedCursor } from "./CursorOverlay";
 
 const WALLPAPER_GRADIENTS: Record<string, string> = {
@@ -47,7 +48,8 @@ function evaluateZoomBlock(
   cursorEvents: CursorSample[] | undefined,
   sourceTime: number,
   followGlobal: boolean,
-  smoothness: number
+  smoothness: number,
+  followStrength: number
 ): { scale: number; x: number; y: number; phase: string } {
   const dur = Math.max(0.4, getClipDuration(block));
   const local = playhead - block.startTime;
@@ -67,7 +69,7 @@ function evaluateZoomBlock(
   let fx = block.zoomX ?? 0.5;
   let fy = block.zoomY ?? 0.5;
 
-  // Smart Cursor Follow during active Zoom block (OpenScreen style!)
+  // Smart Cursor Follow during active Zoom block
   if (
     followGlobal &&
     block.zoomFollowCursor !== false &&
@@ -77,8 +79,9 @@ function evaluateZoomBlock(
     const cur = sampleSmoothedCursor(cursorEvents, sourceTime, Math.min(1, smoothness + 0.15));
     if (cur) {
       // Blend static anchor (35%) + live smoothed cursor (65%) so camera glides naturally without jitter
-      fx = fx * 0.35 + cur.x * 0.65;
-      fy = fy * 0.35 + cur.y * 0.65;
+      const k = Math.max(0, Math.min(1, followStrength));
+      fx = fx * (1 - k) + cur.x * k;
+      fy = fy * (1 - k) + cur.y * k;
     }
   }
 
@@ -118,6 +121,32 @@ function evaluateZoomKeyframes(
     }
   }
   return { scale: 1, x: 0.5, y: 0.5, phase: "" };
+}
+
+/** Largest box with `aspect` that fits inside the referenced element (tracks resizes). */
+function useContainBox(ref: React.RefObject<HTMLElement | null>, aspect: number) {
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const compute = () => {
+      const cw = el.clientWidth;
+      const ch = el.clientHeight;
+      if (!cw || !ch) return;
+      let w = cw;
+      let h = w / aspect;
+      if (h > ch) {
+        h = ch;
+        w = h * aspect;
+      }
+      setSize((prev) => (Math.abs(prev.w - w) < 0.5 && Math.abs(prev.h - h) < 0.5 ? prev : { w, h }));
+    };
+    compute();
+    const ro = new ResizeObserver(compute);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ref, aspect]);
+  return size;
 }
 
 interface PreviewPlayerProps {
@@ -249,7 +278,8 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({ onVoiceoverRecorde
         activeAsset?.cursorEvents,
         activeSourceTime,
         project.cursorConfig.followCursorOnZoom,
-        project.cursorConfig.smoothness
+        project.cursorConfig.smoothness,
+        project.cursorConfig.zoomFollowStrength ?? 0.65
       );
     }
     if (activeVideoClip && activeVideoClip.zoomKeyframes.length > 0) {
@@ -264,67 +294,97 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({ onVoiceoverRecorde
     playhead,
     project.cursorConfig.followCursorOnZoom,
     project.cursorConfig.smoothness,
+    project.cursorConfig.zoomFollowStrength,
   ]);
 
-  // Smooth 30Hz UI playhead ticker
+  // Region-aware playback clock: skips CUT regions and runs SPEED regions faster/slower.
   useEffect(() => {
     if (!isPlaying) return;
     let rafId = 0;
     let lastTs = performance.now();
     let lastEmit = lastTs;
-    let accTime = useEditorStore.getState().playhead;
-    const maxDur = getTimelineDuration();
+    let acc = useEditorStore.getState().playhead;
 
     const tick = (now: number) => {
-      const dt = (now - lastTs) / 1000;
+      const st = useEditorStore.getState();
+      const dt = Math.min(0.1, (now - lastTs) / 1000);
       lastTs = now;
-      accTime += dt;
-      if (accTime >= maxDur) {
+      const cuts = mergeCuts(st.project.cutRegions ?? []);
+      const end = projectTimelineEnd(st.project) || st.getTimelineDuration();
+
+      let cut = findCutAt(acc, cuts);
+      if (cut) acc = cut.end;
+      acc += dt * speedAt(acc, st.project.speedRegions ?? []);
+      cut = findCutAt(acc, cuts);
+      if (cut) acc = cut.end;
+
+      if (acc >= end) {
         setPlayhead(0);
         setIsPlaying(false);
         return;
       }
       if (now - lastEmit >= 32) {
         lastEmit = now;
-        setPlayhead(accTime);
+        setPlayhead(acc);
       }
       rafId = requestAnimationFrame(tick);
     };
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [isPlaying, setPlayhead, setIsPlaying, getTimelineDuration]);
+  }, [isPlaying, setPlayhead, setIsPlaying]);
 
-  // Sync HTML5 video
+  const regionRate = useMemo(
+    () => speedAt(playhead, project.speedRegions ?? []),
+    [playhead, project.speedRegions]
+  );
+
+  // Keep the <video> element in sync. The element is ALWAYS mounted (so it never loses its src),
+  // and the loaded URL is tracked on the element itself instead of in a ref.
   useEffect(() => {
     const vid = videoRef.current;
-    if (!vid || !activeVideoClip || !activeAsset || activeAsset.kind !== "video") {
-      if (vid && !vid.paused) vid.pause();
+    if (!vid) return;
+    if (!activeVideoClip || !activeAsset || activeAsset.kind !== "video") {
+      if (!vid.paused) vid.pause();
       return;
     }
 
     const srcUrl = toMediaUrl(activeAsset.path);
-    if (lastAssetIdRef.current !== activeAsset.id) {
+    if (vid.dataset.srcUrl !== srcUrl) {
+      vid.dataset.srcUrl = srcUrl;
       vid.src = srcUrl;
-      lastAssetIdRef.current = activeAsset.id;
+      vid.load();
     }
 
-    vid.playbackRate = Math.max(0.25, Math.min(4, activeVideoClip.speed));
+    const rate = Math.max(0.0625, Math.min(16, activeVideoClip.speed * regionRate));
+    if (Math.abs(vid.playbackRate - rate) > 0.001) vid.playbackRate = rate;
     vid.volume = Math.max(0, Math.min(1, activeVideoClip.volume));
-    vid.muted = activeVideoClip.muted;
+    vid.muted = activeVideoClip.muted || mutedTrackIds.has(activeVideoClip.trackId) || rate > 4;
 
-    if (Math.abs(vid.currentTime - activeSourceTime) > (isPlaying ? 0.32 : 0.04)) {
-      if (vid.readyState >= 1) {
-        vid.currentTime = Math.max(0, activeSourceTime);
+    const target = Math.max(0, activeSourceTime);
+    const applyState = () => {
+      const tolerance = isPlaying ? 0.35 : 0.04;
+      if (Math.abs(vid.currentTime - target) > tolerance) {
+        try {
+          vid.currentTime = target;
+        } catch {
+          /* metadata not ready yet; loadedmetadata handler below will retry */
+        }
       }
-    }
+      if (isPlaying) {
+        if (vid.paused) vid.play().catch(() => {});
+      } else if (!vid.paused) {
+        vid.pause();
+      }
+    };
 
-    if (isPlaying) {
-      if (vid.paused) vid.play().catch(() => {});
-    } else if (!vid.paused) {
-      vid.pause();
+    if (vid.readyState >= 1) {
+      applyState();
+    } else {
+      vid.addEventListener("loadedmetadata", applyState, { once: true });
+      return () => vid.removeEventListener("loadedmetadata", applyState);
     }
-  }, [activeVideoClip, activeAsset, activeSourceTime, isPlaying]);
+  }, [activeVideoClip, activeAsset, activeSourceTime, isPlaying, regionRate, mutedTrackIds]);
 
   // Sync live SFX & BGM
   useEffect(() => {
@@ -438,11 +498,34 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({ onVoiceoverRecorde
     }
   };
 
+  const showVideo = !!activeAsset && activeAsset.kind === "video";
+  const showImage = !!activeAsset && activeAsset.kind === "image";
+  const mediaAspect =
+    activeAsset && activeAsset.width > 0 && activeAsset.height > 0 ? activeAsset.width / activeAsset.height : 16 / 9;
+  const mediaBox = useContainBox(innerFrameRef, mediaAspect);
   const isVertical = project.height > project.width;
   const totalDuration = getTimelineDuration();
   const frame = project.canvasFrame;
-  const wallpaperBg = WALLPAPER_GRADIENTS[frame.wallpaper] ?? WALLPAPER_GRADIENTS.midnight;
-  const padPct = frame.wallpaper === "none" ? 0 : Math.round(frame.padding * 100);
+  const bgMode = frame.bgMode ?? "gradient";
+  const bgAnimClass =
+    frame.bgAnimation === "drift"
+      ? "bg-anim-drift"
+      : frame.bgAnimation === "aurora"
+      ? "bg-anim-aurora"
+      : frame.bgAnimation === "waves"
+      ? "bg-anim-waves"
+      : "";
+  const wallpaperBg =
+    bgMode === "color"
+      ? frame.bgColor ?? "#0f172a"
+      : WALLPAPER_GRADIENTS[frame.wallpaper] ?? WALLPAPER_GRADIENTS.midnight;
+  const bgImageUrl =
+    bgMode === "image" && frame.bgImage
+      ? frame.bgImage.startsWith("/")
+        ? frame.bgImage
+        : toMediaUrl(frame.bgImage)
+      : null;
+  const padPct = bgMode === "gradient" && frame.wallpaper === "none" ? 0 : Math.round(frame.padding * 100);
 
   // Apply zoom transform to a shared wrapper containing BOTH video AND CursorOverlay so cursor stays 100% locked!
   const cameraZoomStyle: React.CSSProperties =
@@ -501,112 +584,230 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({ onVoiceoverRecorde
         </div>
       </div>
 
-      {/* Stage Area with OpenScreen / Klipt Wallpaper Frame */}
+      {/* Stage Area with Wallpaper & Optional Device Mockup Frame */}
       <div className="flex-1 checkerboard-bg flex items-center justify-center p-2.5 overflow-hidden relative min-h-0">
         <div
           style={{
-            background: wallpaperBg,
             padding: `${padPct}%`,
+            aspectRatio: `${project.width} / ${project.height}`,
           }}
-          className={`relative rounded-lg overflow-hidden shadow-2xl border border-[#232a3d] flex items-center justify-center ${
-            isVertical ? "h-full aspect-[9/16]" : "max-h-full w-full max-w-3xl aspect-video"
+          className={`keep-dark relative rounded-xl overflow-hidden shadow-2xl border border-[#232a3d] flex items-center justify-center ${
+            isVertical ? "h-full max-w-full" : "max-h-full max-w-full w-full max-w-3xl"
           }`}
         >
+          {/* Animated Background Layer (Image / Gradient / Solid Color) */}
           <div
-            ref={innerFrameRef}
-            onMouseDown={handleStageMouseDown}
-            style={{
-              borderRadius: frame.wallpaper === "none" ? 0 : `${frame.borderRadius}px`,
-              boxShadow:
-                frame.shadow && frame.wallpaper !== "none"
-                  ? "0 20px 55px rgba(0,0,0,0.65), 0 0 0 1px rgba(255,255,255,0.12)"
-                  : "none",
-            }}
-            className="relative w-full h-full bg-black overflow-hidden flex items-center justify-center"
-          >
-            {/* Camera Zoom Container (Video + Synchronized Smooth Cursor Overlay) */}
-            <div style={cameraZoomStyle} className="relative w-full h-full flex items-center justify-center">
-              {activeAsset && activeAsset.kind === "video" ? (
-                <video
-                  ref={videoRef}
-                  className="w-full h-full object-contain pointer-events-none"
-                  playsInline
-                  preload="auto"
-                />
-              ) : activeAsset && activeAsset.kind === "image" ? (
-                <img
-                  src={toMediaUrl(activeAsset.path)}
-                  alt={activeAsset.name}
-                  className="w-full h-full object-contain pointer-events-none"
-                />
-              ) : (
-                <div className="flex flex-col items-center gap-2 text-slate-500 px-6 text-center pointer-events-none">
-                  <Film className="w-9 h-9 opacity-40" />
-                  <div className="text-xs font-medium text-slate-400">
-                    {project.clips.length === 0
-                      ? "Klik Screen Rec (60Hz Cursor + Smart Zoom) atau Import video layar"
-                      : "Tidak ada klip video pada posisi playhead"}
+            style={
+              bgImageUrl
+                ? { backgroundImage: `url("${bgImageUrl}")`, backgroundSize: "cover", backgroundPosition: "center" }
+                : { background: wallpaperBg }
+            }
+            className={`absolute inset-0 pointer-events-none ${bgAnimClass}`}
+          />
+          {/* Optional Device Mockup Chrome Wrapper */}
+          <div className="relative z-10 w-full h-full flex items-center justify-center">
+          {(() => {
+            const dev = frame.deviceStyle ?? "none";
+            const isLightDev = (frame.deviceTheme ?? "light") === "light";
+            const stageInner = (
+              <div
+                ref={innerFrameRef}
+                onMouseDown={handleStageMouseDown}
+                style={{
+                  borderRadius:
+                    dev === "laptop" || dev === "monitor"
+                      ? "8px"
+                      : dev === "phone"
+                      ? "22px"
+                      : dev === "window"
+                      ? `0 0 ${frame.borderRadius}px ${frame.borderRadius}px`
+                      : frame.wallpaper === "none"
+                      ? 0
+                      : `${frame.borderRadius}px`,
+                  boxShadow:
+                    dev === "none" && frame.shadow && frame.wallpaper !== "none"
+                      ? "0 20px 55px rgba(0,0,0,0.65), 0 0 0 1px rgba(255,255,255,0.12)"
+                      : "none",
+                }}
+                className="relative w-full h-full bg-black overflow-hidden flex items-center justify-center"
+              >
+                {/* Camera Zoom Container (Video + Synchronized Smooth Cursor Overlay) */}
+                <div style={cameraZoomStyle} className="relative w-full h-full flex items-center justify-center">
+                  {/* Media box that exactly matches the video's aspect ratio so cursor/overlays line up with pixels */}
+                  <div
+                    style={{
+                      width: mediaBox.w || "100%",
+                      height: mediaBox.h || "100%",
+                      display: showVideo || showImage ? "block" : "none",
+                    }}
+                    className="relative"
+                  >
+                    <video
+                      ref={videoRef}
+                      style={{ display: showVideo ? "block" : "none" }}
+                      className="absolute inset-0 w-full h-full object-contain pointer-events-none"
+                      playsInline
+                      preload="auto"
+                    />
+                    {showImage && activeAsset && (
+                      <img
+                        src={toMediaUrl(activeAsset.path)}
+                        alt={activeAsset.name}
+                        className="absolute inset-0 w-full h-full object-contain pointer-events-none"
+                      />
+                    )}
+                    {activeAsset?.cursorEvents && activeAsset.cursorEvents.length > 0 && showVideo && (
+                      <CursorOverlay
+                        samples={activeAsset.cursorEvents}
+                        sourceTime={activeSourceTime}
+                        config={project.cursorConfig}
+                      />
+                    )}
+                  </div>
+                  {!showVideo && !showImage && (
+                    <div className="flex flex-col items-center gap-2 text-slate-400 px-6 text-center pointer-events-none">
+                      <Film className="w-9 h-9 opacity-40" />
+                      <div className="text-xs font-medium text-slate-300">
+                        {project.clips.length === 0
+                          ? "Klik Screen Rec (60Hz Cursor + Smart Zoom), Import video, atau pilih Template proyek"
+                          : "Tidak ada klip video pada posisi playhead"}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Draggable Zoom Focal Crosshair when a ZOOM block is selected */}
+                {selectedZoomClip && !isPlaying && (
+                  <div
+                    onMouseDown={(e) => startZoomCrosshairDrag(e, selectedZoomClip)}
+                    style={{
+                      left: `${(selectedZoomClip.zoomX ?? 0.5) * 100}%`,
+                      top: `${(selectedZoomClip.zoomY ?? 0.5) * 100}%`,
+                      transform: "translate(-50%, -50%)",
+                    }}
+                    title="Drag titik ini untuk mengubah target fokus Zoom!"
+                    className="absolute z-40 w-10 h-10 rounded-full border-2 border-emerald-400 bg-emerald-500/20 flex items-center justify-center cursor-grab active:cursor-grabbing shadow-[0_0_20px_rgba(16,185,129,0.6)]"
+                  >
+                    <Crosshair className="w-5 h-5 text-emerald-300" />
+                  </div>
+                )}
+
+                {activeVideoClip &&
+                  (activeVideoClip.rotoscopeEnabled || activeVideoClip.gazeCorrectionEnabled) && (
+                    <div className="absolute top-3 left-3 flex items-center gap-1.5 z-30 pointer-events-none">
+                      {activeVideoClip.rotoscopeEnabled && (
+                        <span className="px-2 py-0.5 rounded-full bg-fuchsia-500/85 text-white text-[10px] font-semibold flex items-center gap-1">
+                          <Sparkles className="w-2.5 h-2.5" /> RVM Rotoscope
+                        </span>
+                      )}
+                      {activeVideoClip.gazeCorrectionEnabled && (
+                        <span className="px-2 py-0.5 rounded-full bg-cyan-500/85 text-white text-[10px] font-semibold flex items-center gap-1">
+                          <Eye className="w-2.5 h-2.5" /> Eye Correction
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                {/* 100% Interactive Draggable & Resizable Tutorial Annotations & Motion Overlays */}
+                {activeOverlays.map((ov) => (
+                  <MotionGraphicsRenderer
+                    key={ov.id}
+                    clip={ov}
+                    playhead={playhead}
+                    styleGuide={project.styleGuide}
+                    isSelected={ov.id === selectedClipId}
+                    stageRef={innerFrameRef}
+                    onSelect={setSelectedClipId}
+                    onUpdate={updateClip}
+                    onDuplicate={duplicateClip}
+                    onDelete={deleteClip}
+                  />
+                ))}
+              </div>
+            );
+
+            if (dev === "window") {
+              return (
+                <div
+                  style={{
+                    borderRadius: `${frame.borderRadius}px`,
+                    boxShadow: frame.shadow ? "0 22px 55px rgba(0,0,0,0.55)" : "none",
+                  }}
+                  className="w-full h-full flex flex-col overflow-hidden border border-white/15"
+                >
+                  <div
+                    className={`h-6 px-2.5 flex items-center gap-1.5 shrink-0 ${
+                      isLightDev ? "bg-[#f1f5f9] border-b border-slate-300" : "bg-[#1a1f2e] border-b border-white/10"
+                    }`}
+                  >
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#ff5f56]" />
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#ffbd2e]" />
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#27c93f]" />
+                    <span className={`ml-2 text-[9px] font-medium truncate ${isLightDev ? "text-slate-500" : "text-slate-400"}`}>
+                      {project.name}
+                    </span>
+                  </div>
+                  <div className="flex-1 min-h-0">{stageInner}</div>
+                </div>
+              );
+            }
+
+            if (dev === "laptop") {
+              return (
+                <div className="w-full h-full flex flex-col items-center justify-center">
+                  <div
+                    style={{ boxShadow: frame.shadow ? "0 20px 50px rgba(0,0,0,0.65)" : "none" }}
+                    className="w-[90%] flex-1 min-h-0 rounded-t-2xl bg-[#0d0f14] border-[5px] border-[#1f2430] p-1.5 pb-2 relative flex flex-col"
+                  >
+                    <div className="w-1.5 h-1.5 rounded-full bg-slate-600 mx-auto mb-1 shrink-0" />
+                    <div className="flex-1 min-h-0">{stageInner}</div>
+                  </div>
+                  <div
+                    className={`w-full h-3.5 rounded-b-xl relative flex items-start justify-center shadow-lg ${
+                      isLightDev
+                        ? "bg-gradient-to-b from-[#e2e8f0] via-[#cbd5e1] to-[#94a3b8]"
+                        : "bg-gradient-to-b from-[#333946] via-[#232833] to-[#14171f]"
+                    }`}
+                  >
+                    <div className={`w-14 h-1 rounded-b-md ${isLightDev ? "bg-slate-400/80" : "bg-slate-600/80"}`} />
                   </div>
                 </div>
-              )}
+              );
+            }
 
-              {/* Smooth Animated Mouse Cursor + Click Ripple Overlay */}
-              {activeAsset?.cursorEvents && activeAsset.cursorEvents.length > 0 && (
-                <CursorOverlay
-                  samples={activeAsset.cursorEvents}
-                  sourceTime={activeSourceTime}
-                  config={project.cursorConfig}
-                />
-              )}
-            </div>
-
-            {/* Draggable Zoom Focal Crosshair when a ZOOM block is selected */}
-            {selectedZoomClip && !isPlaying && (
-              <div
-                onMouseDown={(e) => startZoomCrosshairDrag(e, selectedZoomClip)}
-                style={{
-                  left: `${(selectedZoomClip.zoomX ?? 0.5) * 100}%`,
-                  top: `${(selectedZoomClip.zoomY ?? 0.5) * 100}%`,
-                  transform: "translate(-50%, -50%)",
-                }}
-                title="Drag titik ini untuk mengubah target fokus Zoom!"
-                className="absolute z-40 w-10 h-10 rounded-full border-2 border-sky-400 bg-sky-500/20 flex items-center justify-center cursor-grab active:cursor-grabbing shadow-[0_0_20px_rgba(56,189,248,0.6)]"
-              >
-                <Crosshair className="w-5 h-5 text-sky-300" />
-              </div>
-            )}
-
-            {activeVideoClip &&
-              (activeVideoClip.rotoscopeEnabled || activeVideoClip.gazeCorrectionEnabled) && (
-                <div className="absolute top-3 left-3 flex items-center gap-1.5 z-30 pointer-events-none">
-                  {activeVideoClip.rotoscopeEnabled && (
-                    <span className="px-2 py-0.5 rounded-full bg-fuchsia-500/85 text-white text-[10px] font-semibold flex items-center gap-1">
-                      <Sparkles className="w-2.5 h-2.5" /> RVM Rotoscope
-                    </span>
-                  )}
-                  {activeVideoClip.gazeCorrectionEnabled && (
-                    <span className="px-2 py-0.5 rounded-full bg-cyan-500/85 text-white text-[10px] font-semibold flex items-center gap-1">
-                      <Eye className="w-2.5 h-2.5" /> Eye Correction
-                    </span>
-                  )}
+            if (dev === "phone") {
+              return (
+                <div
+                  style={{ boxShadow: frame.shadow ? "0 22px 55px rgba(0,0,0,0.65)" : "none" }}
+                  className={`h-full aspect-[9/19] max-w-full rounded-[28px] p-2 border-[4px] flex flex-col relative ${
+                    isLightDev ? "bg-[#e2e8f0] border-[#cbd5e1]" : "bg-[#11141c] border-[#2b3245]"
+                  }`}
+                >
+                  <div className="w-14 h-3 rounded-full bg-black mx-auto mb-1.5 shrink-0" />
+                  <div className="flex-1 min-h-0">{stageInner}</div>
                 </div>
-              )}
+              );
+            }
 
-            {/* 100% Interactive Draggable & Resizable Tutorial Annotations & Motion Overlays */}
-            {activeOverlays.map((ov) => (
-              <MotionGraphicsRenderer
-                key={ov.id}
-                clip={ov}
-                playhead={playhead}
-                styleGuide={project.styleGuide}
-                isSelected={ov.id === selectedClipId}
-                stageRef={innerFrameRef}
-                onSelect={setSelectedClipId}
-                onUpdate={updateClip}
-                onDuplicate={duplicateClip}
-                onDelete={deleteClip}
-              />
-            ))}
+            if (dev === "monitor") {
+              return (
+                <div className="w-full h-full flex flex-col items-center justify-center">
+                  <div
+                    style={{ boxShadow: frame.shadow ? "0 22px 55px rgba(0,0,0,0.6)" : "none" }}
+                    className={`w-[92%] flex-1 min-h-0 rounded-xl p-2 border-[3px] flex flex-col ${
+                      isLightDev ? "bg-[#e2e8f0] border-[#cbd5e1]" : "bg-[#141821] border-[#282f40]"
+                    }`}
+                  >
+                    <div className="flex-1 min-h-0">{stageInner}</div>
+                  </div>
+                  <div className={`w-10 h-3 ${isLightDev ? "bg-slate-300" : "bg-[#242a38]"}`} />
+                  <div className={`w-28 h-1.5 rounded-full ${isLightDev ? "bg-slate-400" : "bg-[#323a4d]"}`} />
+                </div>
+              );
+            }
+
+            return stageInner;
+          })()}
           </div>
         </div>
       </div>
@@ -616,6 +817,11 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({ onVoiceoverRecorde
         <div className="font-mono text-xs text-sky-400 shrink-0">
           {formatTimecode(playhead)}{" "}
           <span className="text-slate-600">/ {formatTimecode(totalDuration)}</span>
+          {hasRegions(project) && (
+            <span className="ml-2 text-[10px] text-amber-300" title="Durasi hasil export setelah Cut & Speed">
+              out {formatTimecode(outputDuration(projectTimelineEnd(project), project.cutRegions ?? [], project.speedRegions ?? []))}
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-2">

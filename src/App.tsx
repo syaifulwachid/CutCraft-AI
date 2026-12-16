@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { TopBar } from "./components/TopBar";
 import { MediaBin } from "./components/MediaBin";
 import { PreviewPlayer } from "./components/PreviewPlayer";
@@ -9,16 +10,23 @@ import { ExportModal } from "./components/ExportModal";
 import { ScreenRecorderModal } from "./components/ScreenRecorderModal";
 import { ModelManagerModal } from "./components/ModelManagerModal";
 import { AboutModal } from "./components/AboutModal";
+import { ShortcutsModal } from "./components/ShortcutsModal";
+import { TemplatesModal } from "./components/TemplatesModal";
+import { AssetDragGhost } from "./components/AssetDragGhost";
+import { TEMPLATES, buildTemplateProject, makeDemoCursor } from "./templates";
 import { useEditorStore } from "./store/useEditorStore";
 import {
   analyzeRoughCut,
+  createTemplateMedia,
   enhanceStudioSound,
   extractWaveform,
   generateLocalBgm,
   generateLocalSfx,
   getSystemCapabilities,
+  isTauriRuntime,
   loadAiSettings,
   loadProjectFile,
+  openRecorderHud,
   pickMediaFiles,
   pickProjectOpenPath,
   pickProjectSavePath,
@@ -30,6 +38,7 @@ import {
 export function App() {
   // IMPORTANT: App NEVER subscribes to `playhead` -> eliminates full-tree re-renders during playback!
   const aiSettings = useEditorStore((s) => s.aiSettings);
+  const uiTheme = useEditorStore((s) => s.uiTheme);
   const statusBanner = useEditorStore((s) => s.statusBanner);
   const setCapabilities = useEditorStore((s) => s.setCapabilities);
   const setAiSettings = useEditorStore((s) => s.setAiSettings);
@@ -48,16 +57,20 @@ export function App() {
   const recordTokenUsage = useEditorStore((s) => s.recordTokenUsage);
   const incrementLocalOps = useEditorStore((s) => s.incrementLocalOps);
   const applyEditorActions = useEditorStore((s) => s.applyEditorActions);
-  const applyRoughCutSegments = useEditorStore((s) => s.applyRoughCutSegments);
+  const applyRoughCutAsRegions = useEditorStore((s) => s.applyRoughCutAsRegions);
   const addZoomBlock = useEditorStore((s) => s.addZoomBlock);
   const addSuggestedZooms = useEditorStore((s) => s.addSuggestedZooms);
   const loadProject = useEditorStore((s) => s.loadProject);
+  const removeRegion = useEditorStore((s) => s.removeRegion);
 
   const [showSettings, setShowSettings] = useState(false);
   const [showModels, setShowModels] = useState(false);
   const [showExport, setShowExport] = useState(false);
   const [showRecorder, setShowRecorder] = useState(false);
   const [showAbout, setShowAbout] = useState(false);
+  const [showShortcuts, setShowShortcuts] = useState(false);
+  const [showTemplates, setShowTemplates] = useState(false);
+  const [templateBusy, setTemplateBusy] = useState<string | null>(null);
   const [isImporting, setIsImporting] = useState(false);
   const [isAiThinking, setIsAiThinking] = useState(false);
   const [isAnalyzingRoughCut, setIsAnalyzingRoughCut] = useState(false);
@@ -72,34 +85,104 @@ export function App() {
       .catch(() => {});
   }, [setCapabilities, setAiSettings]);
 
+  // Receive finished recordings from the standalone always-on-top Recorder HUD window
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let unlisten: (() => void) | null = null;
+    listen<{
+      filePath: string;
+      applyAutoZoom: boolean;
+      cursorResult: import("./types").CursorRecordingResult;
+    }>("recorder-finished", (ev) => {
+      handleRecordingSaved(ev.payload.filePath, ev.payload.applyAutoZoom, ev.payload.cursorResult);
+    })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, []);
+
   // Global NLE Keyboard Shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
 
+      const key = e.key.toLowerCase();
+      const ctrl = e.ctrlKey || e.metaKey;
+
       if (e.code === "Space") {
         e.preventDefault();
         setIsPlaying(!useEditorStore.getState().isPlaying);
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey) {
+      } else if (ctrl && key === "z" && !e.shiftKey) {
         e.preventDefault();
         undo();
-      } else if (
-        (e.ctrlKey || e.metaKey) &&
-        (e.key.toLowerCase() === "y" || (e.shiftKey && e.key.toLowerCase() === "z"))
-      ) {
+      } else if (ctrl && (key === "y" || (e.shiftKey && key === "z"))) {
         e.preventDefault();
         redo();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
+      } else if ((ctrl && key === "b") || (!ctrl && !e.altKey && key === "s")) {
         e.preventDefault();
         splitClipAtTime(useEditorStore.getState().playhead);
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d") {
+      } else if (ctrl && key === "s") {
+        e.preventDefault();
+        handleSaveProject();
+      } else if (ctrl && key === "e") {
+        e.preventDefault();
+        setShowExport(true);
+      } else if (ctrl && key === "r") {
+        e.preventDefault();
+        handleOpenRecorder();
+      } else if (e.key === "?" || (ctrl && e.key === "/")) {
+        e.preventDefault();
+        setShowShortcuts((v) => !v);
+      } else if (!ctrl && !e.altKey && key === "c") {
+        e.preventDefault();
+        const ph = useEditorStore.getState().playhead;
+        useEditorStore.getState().addCutRegion(ph, ph + 2);
+      } else if (!ctrl && !e.altKey && key === "x") {
+        e.preventDefault();
+        const ph = useEditorStore.getState().playhead;
+        useEditorStore.getState().addSpeedRegion(ph, ph + 2, 2);
+      } else if (!ctrl && !e.altKey && key === "z") {
+        e.preventDefault();
+        addZoomBlock({ startTime: useEditorStore.getState().playhead, duration: 2.8, scale: 1.5, x: 0.5, y: 0.5 });
+      } else if (!ctrl && !e.altKey && key === "m") {
+        e.preventDefault();
+        const st = useEditorStore.getState();
+        st.addMarker(st.playhead, `Step ${st.project.markers.length + 1}`);
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        const step = e.shiftKey ? 1 : 0.1;
+        const st = useEditorStore.getState();
+        st.setPlayhead(Math.max(0, st.playhead - step));
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        const step = e.shiftKey ? 1 : 0.1;
+        const st = useEditorStore.getState();
+        st.setPlayhead(st.playhead + step);
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        useEditorStore.getState().setPlayhead(0);
+      } else if (e.key === "End") {
+        e.preventDefault();
+        const st = useEditorStore.getState();
+        st.setPlayhead(st.getTimelineDuration());
+      } else if (ctrl && key === "d") {
         const sel = useEditorStore.getState().selectedClipId;
         if (sel) {
           e.preventDefault();
           duplicateClip(sel);
         }
       } else if (e.key === "Delete" || e.key === "Backspace") {
+        const reg = useEditorStore.getState().selectedRegion;
+        if (reg) {
+          e.preventDefault();
+          removeRegion(reg.kind, reg.id);
+          return;
+        }
         const sel = useEditorStore.getState().selectedClipId;
         if (sel) {
           e.preventDefault();
@@ -109,7 +192,20 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [setIsPlaying, undo, redo, splitClipAtTime, duplicateClip, deleteClip]);
+  }, [setIsPlaying, undo, redo, splitClipAtTime, duplicateClip, deleteClip, removeRegion]);
+
+  const handleOpenRecorder = async () => {
+    if (isTauriRuntime()) {
+      try {
+        await openRecorderHud();
+      } catch (err) {
+        flashBanner(`Recorder HUD fallback: ${String(err)}`);
+        setShowRecorder(true);
+      }
+    } else {
+      setShowRecorder(true);
+    }
+  };
 
   const flashBanner = (msg: string) => {
     setStatusBanner(msg);
@@ -285,7 +381,7 @@ export function App() {
       );
       incrementLocalOps(1);
       if (autoApply) {
-        applyRoughCutSegments(clipId, preview.keptSegments);
+        applyRoughCutAsRegions(clipId, preview.silences);
         flashBanner(
           `Auto Rough Cut selesai! ${preview.silencesRemoved} jeda dihapus (hemat ${preview.savedSeconds.toFixed(1)} detik).`
         );
@@ -376,6 +472,48 @@ export function App() {
     }
   };
 
+  const handleCreateFromTemplate = async (id: (typeof TEMPLATES)[number]["id"]) => {
+    if (id === "blank") {
+      loadProject(buildTemplateProject("blank", null));
+      setShowTemplates(false);
+      flashBanner("Proyek kosong dibuat.");
+      return;
+    }
+    setTemplateBusy(id);
+    try {
+      const [screenPath, brollPath] = await createTemplateMedia();
+      const mk = async (path: string, withWave: boolean, cursor?: import("./types").CursorSample[]) => {
+        const probe = await probeMedia(path);
+        const waveform = withWave && probe.hasAudio ? await extractWaveform(path, 120).catch(() => []) : [];
+        return {
+          id: `tpl-${Math.random().toString(36).slice(2, 8)}`,
+          name: probe.name,
+          path: probe.path,
+          kind: probe.kind,
+          duration: probe.duration,
+          width: probe.width,
+          height: probe.height,
+          fps: probe.fps,
+          hasAudio: probe.hasAudio,
+          waveform,
+          cursorEvents: cursor ?? [],
+        } as import("./types").MediaAsset;
+      };
+      const screenProbeDur = (await probeMedia(screenPath)).duration;
+      const screen = await mk(screenPath, true, makeDemoCursor(screenProbeDur));
+      const broll = await mk(brollPath, false);
+      const sfx = await generateLocalSfx("whoosh", 0.55).then((p) => mk(p, true)).catch(() => null);
+      const bgm = await generateLocalBgm("tech", 24, 105).then((p) => mk(p, true)).catch(() => null);
+      loadProject(buildTemplateProject(id, { screen, broll, sfx, bgm }));
+      setShowTemplates(false);
+      flashBanner(`Template dimuat: ${TEMPLATES.find((t) => t.id === id)?.name}. Tekan Space untuk memutar.`);
+    } catch (err) {
+      flashBanner(`Gagal membuat template: ${String(err)}`);
+    } finally {
+      setTemplateBusy(null);
+    }
+  };
+
   const handleSaveProject = async () => {
     const curProj = useEditorStore.getState().project;
     const path = await pickProjectSavePath(curProj.name.replace(/[^a-zA-Z0-9_-]+/g, "_"));
@@ -401,12 +539,17 @@ export function App() {
   };
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-[#0b0d12] text-slate-100 overflow-hidden border border-[#232b40]">
+    <div
+      className={`h-screen w-screen flex flex-col bg-[#0b0d12] text-slate-100 overflow-hidden border border-[#232b40] ${
+        uiTheme === "light" ? "theme-light" : ""
+      }`}
+    >
       <TopBar
         onOpenSettings={() => setShowSettings(true)}
         onOpenModels={() => setShowModels(true)}
         onOpenExport={() => setShowExport(true)}
         onOpenAbout={() => setShowAbout(true)}
+        onOpenShortcuts={() => setShowShortcuts(true)}
         onSaveProject={handleSaveProject}
         onOpenProject={handleOpenProject}
       />
@@ -423,11 +566,13 @@ export function App() {
         </div>
       )}
 
-      {/* Upper 3-Column Studio Workspace (Sous Chef Pro Layout) */}
+      {/* Upper 3-Column Studio Workspace */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
         <MediaBin
+          onOpenAbout={() => setShowAbout(true)}
+          onOpenTemplates={() => setShowTemplates(true)}
           onImportMedia={handleImportMedia}
-          onOpenRecorder={() => setShowRecorder(true)}
+          onOpenRecorder={handleOpenRecorder}
           isImporting={isImporting}
         />
 
@@ -473,6 +618,18 @@ export function App() {
       {showModels && <ModelManagerModal onClose={() => setShowModels(false)} />}
 
       {showAbout && <AboutModal onClose={() => setShowAbout(false)} />}
+
+      {showShortcuts && <ShortcutsModal onClose={() => setShowShortcuts(false)} />}
+
+      {showTemplates && (
+        <TemplatesModal
+          busyId={templateBusy}
+          onPick={handleCreateFromTemplate}
+          onClose={() => setShowTemplates(false)}
+        />
+      )}
+
+      <AssetDragGhost />
 
       {showExport && <ExportModal onClose={() => setShowExport(false)} />}
 

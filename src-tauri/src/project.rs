@@ -25,16 +25,55 @@ impl Default for StyleGuide {
     }
 }
 
+fn d_opacity() -> f64 { 1.0 }
+fn d_color() -> String { "#0b0d12".to_string() }
+fn d_outline() -> String { "#ffffff".to_string() }
+fn d_true() -> bool { true }
+fn d_click_bounce() -> f64 { 0.22 }
+fn d_ripple_size() -> f64 { 46.0 }
+fn d_ripple_duration() -> f64 { 0.45 }
+fn d_motion_blur() -> f64 { 0.0 }
+fn d_idle_timeout() -> f64 { 2.5 }
+fn d_spot_radius() -> f64 { 115.0 }
+fn d_spot_dim() -> f64 { 0.45 }
+fn d_follow_strength() -> f64 { 0.65 }
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CursorConfig {
     pub enabled: bool,
-    pub style: String, // "macos" | "pointer" | "ring" | "spotlight"
-    pub scale: f64,    // 0.8..2.5
-    pub smoothness: f64, // 0.1..1.0
+    pub style: String, // "macos" | "windows" | "pointer" | "ring" | "dot" | "crosshair" | "spotlight"
+    pub scale: f64,    // 0.5..3.0
+    pub smoothness: f64, // 0.0..1.0
     pub click_ripple: bool,
     pub ripple_color: String,
     pub follow_cursor_on_zoom: bool,
+    #[serde(default = "d_opacity")]
+    pub opacity: f64,
+    #[serde(default = "d_color")]
+    pub color: String,
+    #[serde(default = "d_outline")]
+    pub outline_color: String,
+    #[serde(default = "d_true")]
+    pub shadow: bool,
+    #[serde(default = "d_click_bounce")]
+    pub click_bounce: f64,
+    #[serde(default = "d_ripple_size")]
+    pub ripple_size: f64,
+    #[serde(default = "d_ripple_duration")]
+    pub ripple_duration: f64,
+    #[serde(default = "d_motion_blur")]
+    pub motion_blur: f64,
+    #[serde(default)]
+    pub hide_when_idle: bool,
+    #[serde(default = "d_idle_timeout")]
+    pub idle_timeout_sec: f64,
+    #[serde(default = "d_spot_radius")]
+    pub spotlight_radius: f64,
+    #[serde(default = "d_spot_dim")]
+    pub spotlight_dim: f64,
+    #[serde(default = "d_follow_strength")]
+    pub zoom_follow_strength: f64,
 }
 
 impl Default for CursorConfig {
@@ -47,10 +86,22 @@ impl Default for CursorConfig {
             click_ripple: true,
             ripple_color: "#38bdf8".to_string(),
             follow_cursor_on_zoom: true,
+            opacity: d_opacity(),
+            color: d_color(),
+            outline_color: d_outline(),
+            shadow: true,
+            click_bounce: d_click_bounce(),
+            ripple_size: d_ripple_size(),
+            ripple_duration: d_ripple_duration(),
+            motion_blur: d_motion_blur(),
+            hide_when_idle: false,
+            idle_timeout_sec: d_idle_timeout(),
+            spotlight_radius: d_spot_radius(),
+            spotlight_dim: d_spot_dim(),
+            zoom_follow_strength: d_follow_strength(),
         }
     }
 }
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaAsset {
@@ -78,6 +129,13 @@ pub struct ZoomKeyframe {
     pub y: f64,     // focal point 0.0..1.0 (0.5 = center)
 }
 
+fn d_device_style() -> String { "none".to_string() }
+fn d_device_theme() -> String { "light".to_string() }
+fn d_aspect_preset() -> String { "auto".to_string() }
+fn d_bg_mode() -> String { "gradient".to_string() }
+fn d_bg_color() -> String { "#0f172a".to_string() }
+fn d_bg_anim() -> String { "none".to_string() }
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CanvasFrame {
@@ -85,6 +143,20 @@ pub struct CanvasFrame {
     pub padding: f64,      // 0.0..0.14 (percentage of frame)
     pub border_radius: u32,
     pub shadow: bool,
+    #[serde(default = "d_device_style")]
+    pub device_style: String, // "none" | "window" | "laptop" | "phone" | "monitor"
+    #[serde(default = "d_device_theme")]
+    pub device_theme: String, // "light" | "dark"
+    #[serde(default = "d_aspect_preset")]
+    pub aspect_preset: String,
+    #[serde(default = "d_bg_mode")]
+    pub bg_mode: String, // "image" | "gradient" | "color"
+    #[serde(default)]
+    pub bg_image: String,
+    #[serde(default = "d_bg_color")]
+    pub bg_color: String,
+    #[serde(default = "d_bg_anim")]
+    pub bg_animation: String, // "none" | "drift" | "aurora" | "waves"
 }
 
 impl Default for CanvasFrame {
@@ -94,6 +166,13 @@ impl Default for CanvasFrame {
             padding: 0.05,
             border_radius: 16,
             shadow: true,
+            device_style: d_device_style(),
+            device_theme: d_device_theme(),
+            aspect_preset: d_aspect_preset(),
+            bg_mode: d_bg_mode(),
+            bg_image: "/wallpapers/bg-03.jpg".to_string(),
+            bg_color: d_bg_color(),
+            bg_animation: d_bg_anim(),
         }
     }
 }
@@ -136,6 +215,8 @@ pub struct Clip {
     pub overlay_color: Option<String>, // custom accent/text override
     #[serde(default)]
     pub overlay_font_size: Option<u32>,
+    #[serde(default)]
+    pub rendered_overlay_path: Option<String>,
     #[serde(default)]
     pub zoom_scale: Option<f64>, // used by dedicated "zoom" track blocks
     #[serde(default)]
@@ -196,6 +277,23 @@ pub struct StoryboardCard {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct CutRegion {
+    pub id: String,
+    pub start: f64,
+    pub end: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpeedRegion {
+    pub id: String,
+    pub start: f64,
+    pub end: f64,
+    pub speed: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Project {
     pub id: String,
     pub name: String,
@@ -213,6 +311,10 @@ pub struct Project {
     pub canvas_frame: CanvasFrame,
     #[serde(default)]
     pub cursor_config: CursorConfig,
+    #[serde(default)]
+    pub cut_regions: Vec<CutRegion>,
+    #[serde(default)]
+    pub speed_regions: Vec<SpeedRegion>,
 }
 
 impl Project {

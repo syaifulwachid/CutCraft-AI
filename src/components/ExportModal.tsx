@@ -1,7 +1,9 @@
 import React, { useState } from "react";
 import { CheckCircle2, Cpu, Download, Film, FolderOpen, Image, Loader2, X } from "lucide-react";
 import { useEditorStore } from "../store/useEditorStore";
-import { exportProject, openInExplorer, pickExportPath } from "../lib/tauriBridge";
+import { bakeRegions } from "../lib/regions";
+import { renderOverlayToPng } from "../lib/overlayRenderer";
+import { exportProject, openInExplorer, pickExportPath, saveTempOverlayPng } from "../lib/tauriBridge";
 import type { ExportOptions, ExportResult } from "../types";
 
 interface ExportModalProps {
@@ -73,7 +75,29 @@ export const ExportModal: React.FC<ExportModalProps> = ({ onClose }) => {
 
     setIsExporting(true);
     try {
-      const res = await exportProject(project, savePath, options);
+      const baked = bakeRegions(project);
+      const visibleTracks = new Set(baked.tracks.filter((t) => t.visible).map((t) => t.id));
+      const padRatio =
+        options.includeFrame && baked.canvasFrame.wallpaper !== "none"
+          ? Math.max(0, Math.min(0.14, baked.canvasFrame.padding))
+          : 0;
+
+      // Render every visible overlay WYSIWYG to a transparent PNG at target export resolution
+      const renderedClips = await Promise.all(
+        baked.clips.map(async (c) => {
+          if (c.kind !== "overlay" || !visibleTracks.has(c.trackId)) return c;
+          try {
+            const png = await renderOverlayToPng(c, baked.styleGuide, options.width, options.height, padRatio);
+            if (!png) return c;
+            const path = await saveTempOverlayPng(png);
+            return path ? { ...c, renderedOverlayPath: path } : c;
+          } catch {
+            return c;
+          }
+        })
+      );
+
+      const res = await exportProject({ ...baked, clips: renderedClips }, savePath, options);
       setResult(res);
       incrementLocalOps(1);
     } catch (err) {
@@ -93,7 +117,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ onClose }) => {
           <div>
             <h2 className="text-sm font-bold text-white flex items-center gap-2">
               <Download className="w-4 h-4 text-sky-400" />
-              Pro Export Studio (OpenScreen Presets)
+              Pro Export Studio
             </h2>
             <p className="text-[11px] text-slate-400">
               {project.clips.length} klip • {zoomCount} Zoom In/Out • {overlayCount} Anotasi/MG

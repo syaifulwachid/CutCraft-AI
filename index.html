@@ -6,6 +6,13 @@
     <title>CutCraft AI — Offline AI-Native Video Editor</title>
   </head>
   <body class="bg-[#0b0d12] text-slate-100 overflow-hidden select-none antialiased">
+    <script>
+      if (location.search.indexOf("mode=recorder") !== -1) {
+        document.documentElement.style.background = "transparent";
+        document.body.style.background = "transparent";
+        document.body.classList.remove("bg-[#0b0d12]");
+      }
+    </script>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

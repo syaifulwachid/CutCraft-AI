@@ -5,6 +5,7 @@ import {
   type ChatMessageItem,
   type Clip,
   type CursorConfig,
+  type CutRegion,
   type EditorAction,
   type KeptSegment,
   type MediaAsset,
@@ -12,6 +13,7 @@ import {
   type Project,
   type ReferenceStyleAnalysis,
   type RoughCutPreview,
+  type SpeedRegion,
   type StoryboardCard,
   type StyleGuide,
   type SuggestedZoomRegion,
@@ -20,6 +22,16 @@ import {
   getClipDuration,
   getClipEndTime,
 } from "../types";
+import {
+  MIN_REGION_SEC,
+  clampSpeed,
+  clipCanLiveOn,
+  clipKindForTrack,
+  mergeCuts,
+  nextFreeStart,
+  pickDefaultTrack,
+  trackAccepts,
+} from "../lib/regions";
 
 const uid = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 
@@ -37,6 +49,13 @@ export const DEFAULT_CANVAS_FRAME: CanvasFrame = {
   padding: 0.05,
   borderRadius: 16,
   shadow: true,
+  deviceStyle: "none",
+  deviceTheme: "light",
+  aspectPreset: "auto",
+  bgMode: "image",
+  bgImage: "/wallpapers/bg-03.jpg",
+  bgColor: "#0f172a",
+  bgAnimation: "none",
 };
 
 export const DEFAULT_CURSOR_CONFIG: CursorConfig = {
@@ -47,9 +66,22 @@ export const DEFAULT_CURSOR_CONFIG: CursorConfig = {
   clickRipple: true,
   rippleColor: "#38bdf8",
   followCursorOnZoom: true,
+  opacity: 1,
+  color: "#0b0d12",
+  outlineColor: "#ffffff",
+  shadow: true,
+  clickBounce: 0.22,
+  rippleSize: 46,
+  rippleDuration: 0.45,
+  motionBlur: 0,
+  hideWhenIdle: false,
+  idleTimeoutSec: 2.5,
+  spotlightRadius: 115,
+  spotlightDim: 0.45,
+  zoomFollowStrength: 0.65,
 };
 
-function createInitialProject(): Project {
+export function createInitialProject(): Project {
   return {
     id: uid(),
     name: "Untitled Tutorial Project",
@@ -59,11 +91,11 @@ function createInitialProject(): Project {
     assets: [],
     tracks: [
       { id: "track-zoom", name: "ZOOM", kind: "zoom", muted: false, locked: false, visible: true },
-      { id: "track-overlay", name: "ANNOT / MG", kind: "overlay", muted: false, locked: false, visible: true },
-      { id: "track-broll", name: "V2 B-Roll", kind: "broll", muted: false, locked: false, visible: true },
-      { id: "track-video", name: "V1 Screen", kind: "video", muted: false, locked: false, visible: true },
-      { id: "track-sfx", name: "A1 Voice/SFX", kind: "sfx", muted: false, locked: false, visible: true },
-      { id: "track-bgm", name: "A2 BGM", kind: "bgm", muted: false, locked: false, visible: true },
+      { id: "track-overlay", name: "ANNOT", kind: "overlay", muted: false, locked: false, visible: true },
+      { id: "track-broll", name: "V2", kind: "broll", muted: false, locked: false, visible: true },
+      { id: "track-video", name: "V1", kind: "video", muted: false, locked: false, visible: true },
+      { id: "track-sfx", name: "A1", kind: "sfx", muted: false, locked: false, visible: true },
+      { id: "track-bgm", name: "A2", kind: "bgm", muted: false, locked: false, visible: true },
     ],
     clips: [],
     markers: [],
@@ -71,10 +103,21 @@ function createInitialProject(): Project {
     styleGuide: { ...DEFAULT_STYLE_GUIDE },
     canvasFrame: { ...DEFAULT_CANVAS_FRAME },
     cursorConfig: { ...DEFAULT_CURSOR_CONFIG },
+    cutRegions: [],
+    speedRegions: [],
   };
 }
 
-export type RightTab = "ai" | "rough-cut" | "storyboard" | "style" | "broll" | "audio" | "inspector";
+export type RightTab =
+  | "ai"
+  | "rough-cut"
+  | "storyboard"
+  | "style"
+  | "broll"
+  | "audio"
+  | "cursor"
+  | "publish"
+  | "inspector";
 
 interface EditorStore {
   project: Project;
@@ -84,6 +127,7 @@ interface EditorStore {
   isPlaying: boolean;
   pixelsPerSecond: number;
   selectedClipId: string | null;
+  selectedRegion: { kind: "cut" | "speed"; id: string } | null;
   rightTab: RightTab;
   capabilities: SystemCapabilities | null;
   aiSettings: AiSettings;
@@ -95,8 +139,10 @@ interface EditorStore {
   totalCompletionTokens: number;
   localZeroTokenOps: number;
   statusBanner: string | null;
+  uiTheme: "light" | "dark";
 
   // Core setters
+  setUiTheme: (t: "light" | "dark") => void;
   setCapabilities: (cap: SystemCapabilities) => void;
   setAiSettings: (s: AiSettings) => void;
   setPlayhead: (t: number) => void;
@@ -114,6 +160,17 @@ interface EditorStore {
   updateCanvasFrame: (patch: Partial<CanvasFrame>) => void;
   updateCursorConfig: (patch: Partial<CursorConfig>) => void;
   loadProject: (proj: Project) => void;
+  newProject: (proj?: Project) => void;
+  snapshot: () => void;
+
+  // Non-destructive CUT / SPEED regions
+  setSelectedRegion: (r: { kind: "cut" | "speed"; id: string } | null) => void;
+  addCutRegion: (start: number, end: number) => string | null;
+  addSpeedRegion: (start: number, end: number, speed?: number) => string | null;
+  updateCutRegion: (id: string, patch: Partial<CutRegion>) => void;
+  updateSpeedRegion: (id: string, patch: Partial<SpeedRegion>) => void;
+  removeRegion: (kind: "cut" | "speed", id: string) => void;
+  clearRegions: () => void;
 
   // Undo/Redo
   undo: () => void;
@@ -122,14 +179,21 @@ interface EditorStore {
   // Media & Timeline ops
   addAsset: (asset: MediaAsset, autoPlaceOnTimeline?: boolean, targetTrackId?: string, atTime?: number) => void;
   addAssetToTimeline: (assetId: string, trackId?: string, explicitStartTime?: number) => void;
-  moveClip: (clipId: string, newStartTime: number, newTrackId?: string) => void;
-  trimClip: (clipId: string, sourceStart: number, sourceEnd: number, startTime?: number) => void;
+  moveClip: (clipId: string, newStartTime: number, newTrackId?: string, record?: boolean) => void;
+  trimClip: (
+    clipId: string,
+    sourceStart: number,
+    sourceEnd: number,
+    startTime?: number,
+    record?: boolean
+  ) => void;
   updateClip: (clipId: string, patch: Partial<Clip>) => void;
   duplicateClip: (clipId: string) => void;
   deleteClip: (clipId: string) => void;
   splitClipAtTime: (time: number, clipId?: string) => void;
   cutRange: (startTime: number, endTime: number, ripple?: boolean) => void;
   applyRoughCutSegments: (clipId: string, segments: KeptSegment[]) => void;
+  applyRoughCutAsRegions: (clipId: string, silences: { start: number; end: number }[]) => number;
   addTextOverlay: (params: {
     text: string;
     subtitle?: string;
@@ -183,6 +247,25 @@ interface EditorStore {
 
 const cloneProject = (p: Project): Project => JSON.parse(JSON.stringify(p));
 
+function clipColorForKind(kind: Clip["kind"]): string {
+  switch (kind) {
+    case "video":
+      return "#3b82f6";
+    case "broll":
+      return "#10b981";
+    case "bgm":
+      return "#8b5cf6";
+    case "sfx":
+      return "#f59e0b";
+    case "audio":
+      return "#a78bfa";
+    case "zoom":
+      return "#0ea5e9";
+    default:
+      return "#ec4899";
+  }
+}
+
 export const useEditorStore = create<EditorStore>((set, get) => {
   const pushHistory = () => {
     const { project, past } = get();
@@ -200,6 +283,7 @@ export const useEditorStore = create<EditorStore>((set, get) => {
     isPlaying: false,
     pixelsPerSecond: 48,
     selectedClipId: null,
+    selectedRegion: null,
     rightTab: "ai",
     capabilities: null,
     aiSettings: {
@@ -214,6 +298,7 @@ export const useEditorStore = create<EditorStore>((set, get) => {
       geminiModel: "gemini-2.5-flash",
       pexelsApiKey: "",
       pixabayApiKey: "",
+      storageDir: "",
     },
     chatMessages: [
       {
@@ -231,14 +316,20 @@ export const useEditorStore = create<EditorStore>((set, get) => {
     totalCompletionTokens: 0,
     localZeroTokenOps: 0,
     statusBanner: null,
+    uiTheme: (typeof window !== "undefined" && localStorage.getItem("cutcraft-ui-theme") === "light") ? "light" : "dark",
 
+    setUiTheme: (uiTheme) => {
+      if (typeof window !== "undefined") localStorage.setItem("cutcraft-ui-theme", uiTheme);
+      set({ uiTheme });
+    },
     setCapabilities: (capabilities) => set({ capabilities }),
     setAiSettings: (aiSettings) => set({ aiSettings }),
     setPlayhead: (playhead) => set({ playhead: Math.max(0, playhead) }),
     setIsPlaying: (isPlaying) => set({ isPlaying }),
     setPixelsPerSecond: (pixelsPerSecond) =>
       set({ pixelsPerSecond: Math.max(12, Math.min(200, pixelsPerSecond)) }),
-    setSelectedClipId: (selectedClipId) => set({ selectedClipId }),
+    setSelectedClipId: (selectedClipId) =>
+      set(selectedClipId ? { selectedClipId, selectedRegion: null } : { selectedClipId }),
     setRightTab: (rightTab) => set({ rightTab }),
     setRoughCutPreview: (roughCutPreview) => set({ roughCutPreview }),
     setReferenceStyle: (referenceStyle) => set({ referenceStyle }),
@@ -269,7 +360,7 @@ export const useEditorStore = create<EditorStore>((set, get) => {
       }));
     },
     updateCursorConfig: (patch) => {
-      pushHistory();
+      // history snapshots are taken by the UI (snapshot()) on pointer-down so sliders don't flood undo
       set((s) => ({
         project: {
           ...s.project,
@@ -292,13 +383,129 @@ export const useEditorStore = create<EditorStore>((set, get) => {
           tracks,
           styleGuide: proj.styleGuide ?? { ...DEFAULT_STYLE_GUIDE },
           canvasFrame: proj.canvasFrame ?? { ...DEFAULT_CANVAS_FRAME },
-          cursorConfig: proj.cursorConfig ?? { ...DEFAULT_CURSOR_CONFIG },
+          cursorConfig: { ...DEFAULT_CURSOR_CONFIG, ...(proj.cursorConfig ?? {}) },
+          cutRegions: proj.cutRegions ?? [],
+          speedRegions: proj.speedRegions ?? [],
         },
         past: [],
         future: [],
         playhead: 0,
+        isPlaying: false,
         selectedClipId: null,
+        selectedRegion: null,
+        roughCutPreview: null,
       });
+    },
+
+    newProject: (proj) => {
+      get().loadProject(proj ?? createInitialProject());
+    },
+
+    snapshot: () => pushHistory(),
+
+    setSelectedRegion: (selectedRegion) =>
+      set(selectedRegion ? { selectedRegion, selectedClipId: null } : { selectedRegion }),
+
+    addCutRegion: (start, end) => {
+      const a = Math.max(0, Math.min(start, end));
+      const b = Math.max(start, end);
+      if (b - a < MIN_REGION_SEC) return null;
+      pushHistory();
+      const id = uid();
+      set((s) => ({
+        project: {
+          ...s.project,
+          cutRegions: mergeCuts([...(s.project.cutRegions ?? []), { id, start: a, end: b }]),
+        },
+        selectedRegion: { kind: "cut", id },
+        selectedClipId: null,
+        localZeroTokenOps: s.localZeroTokenOps + 1,
+      }));
+      // merging may have changed ids: keep the selection valid
+      const regions = get().project.cutRegions;
+      const mine = regions.find((r) => r.start <= a + 1e-6 && r.end >= b - 1e-6);
+      if (mine) set({ selectedRegion: { kind: "cut", id: mine.id } });
+      return mine?.id ?? id;
+    },
+
+    addSpeedRegion: (start, end, speed = 2) => {
+      const a = Math.max(0, Math.min(start, end));
+      const b = Math.max(start, end);
+      if (b - a < MIN_REGION_SEC) return null;
+      pushHistory();
+      const id = uid();
+      set((s) => ({
+        project: {
+          ...s.project,
+          // a new speed region replaces whatever it overlaps (regions never overlap)
+          speedRegions: [
+            ...(s.project.speedRegions ?? []).flatMap((r) => {
+              if (r.end <= a || r.start >= b) return [r];
+              const out: SpeedRegion[] = [];
+              if (r.start < a - MIN_REGION_SEC) out.push({ ...r, end: a });
+              if (r.end > b + MIN_REGION_SEC) out.push({ ...r, id: uid(), start: b });
+              return out;
+            }),
+            { id, start: a, end: b, speed: clampSpeed(speed) },
+          ].sort((x, y) => x.start - y.start),
+        },
+        selectedRegion: { kind: "speed", id },
+        selectedClipId: null,
+        localZeroTokenOps: s.localZeroTokenOps + 1,
+      }));
+      return id;
+    },
+
+    updateCutRegion: (id, patch) =>
+      set((s) => ({
+        project: {
+          ...s.project,
+          cutRegions: (s.project.cutRegions ?? []).map((r) => {
+            if (r.id !== id) return r;
+            const next = { ...r, ...patch };
+            if (next.end - next.start < MIN_REGION_SEC) return r;
+            return { ...next, start: Math.max(0, next.start) };
+          }),
+        },
+      })),
+
+    updateSpeedRegion: (id, patch) =>
+      set((s) => ({
+        project: {
+          ...s.project,
+          speedRegions: (s.project.speedRegions ?? []).map((r) => {
+            if (r.id !== id) return r;
+            const next = { ...r, ...patch };
+            next.speed = clampSpeed(next.speed);
+            if (next.end - next.start < MIN_REGION_SEC) return r;
+            return { ...next, start: Math.max(0, next.start) };
+          }),
+        },
+      })),
+
+    removeRegion: (kind, id) => {
+      pushHistory();
+      set((s) => ({
+        project: {
+          ...s.project,
+          cutRegions:
+            kind === "cut" ? (s.project.cutRegions ?? []).filter((r) => r.id !== id) : s.project.cutRegions ?? [],
+          speedRegions:
+            kind === "speed"
+              ? (s.project.speedRegions ?? []).filter((r) => r.id !== id)
+              : s.project.speedRegions ?? [],
+        },
+        selectedRegion:
+          s.selectedRegion && s.selectedRegion.id === id ? null : s.selectedRegion,
+      }));
+    },
+
+    clearRegions: () => {
+      pushHistory();
+      set((s) => ({
+        project: { ...s.project, cutRegions: [], speedRegions: [] },
+        selectedRegion: null,
+      }));
     },
 
     undo: () => {
@@ -338,25 +545,35 @@ export const useEditorStore = create<EditorStore>((set, get) => {
     },
 
     addAssetToTimeline: (assetId, explicitTrackId, explicitStartTime) => {
-      const { project } = get();
+      const { project, playhead } = get();
       const asset = project.assets.find((a) => a.id === assetId);
       if (!asset) return;
 
-      const trackId =
-        explicitTrackId ??
-        (asset.kind === "audio" ? "track-bgm" : "track-video");
-      const kind: Clip["kind"] =
-        trackId === "track-broll"
-          ? "broll"
-          : trackId === "track-sfx"
-          ? "sfx"
-          : asset.kind === "audio"
-          ? "bgm"
-          : "video";
+      const requested = explicitTrackId ? project.tracks.find((t) => t.id === explicitTrackId) : undefined;
+      const assetDur =
+        asset.kind === "image" ? (asset.duration > 0.5 ? asset.duration : 4) : Math.max(0.2, asset.duration);
 
-      const trackClips = project.clips.filter((c) => c.trackId === trackId);
-      const defaultStart = trackClips.reduce((acc, c) => Math.max(acc, getClipEndTime(c)), 0);
-      const startTime = explicitStartTime !== undefined ? Math.max(0, explicitStartTime) : defaultStart;
+      // Lane choice: explicit (if the lane can hold this media) -> otherwise smart default (V1, then V2 / A1 / A2)
+      let trackId: string;
+      if (requested && trackAccepts(requested.kind, asset.kind)) {
+        trackId = requested.id;
+      } else {
+        const v1End = project.clips
+          .filter((c) => c.trackId === "track-video")
+          .reduce((acc, c) => Math.max(acc, getClipEndTime(c)), 0);
+        trackId = pickDefaultTrack(asset, project, explicitStartTime ?? v1End);
+      }
+      const track = project.tracks.find((t) => t.id === trackId);
+      const kind: Clip["kind"] = clipKindForTrack(track?.kind ?? "video", asset.kind);
+
+      let startTime: number;
+      if (explicitStartTime !== undefined) {
+        startTime = Math.max(0, explicitStartTime);
+      } else if (trackId === "track-video" || trackId === "track-bgm") {
+        startTime = nextFreeStart(project.clips, trackId, 0, assetDur);
+      } else {
+        startTime = nextFreeStart(project.clips, trackId, playhead, assetDur);
+      }
 
       const newClip: Clip = {
         id: uid(),
@@ -366,7 +583,7 @@ export const useEditorStore = create<EditorStore>((set, get) => {
         kind,
         startTime,
         sourceStart: 0,
-        sourceEnd: asset.duration,
+        sourceEnd: assetDur,
         volume: kind === "broll" ? 0.0 : 1.0,
         muted: kind === "broll",
         speed: 1.0,
@@ -377,14 +594,7 @@ export const useEditorStore = create<EditorStore>((set, get) => {
         overlaySubtitle: null,
         overlayStyle: null,
         overlayPosition: null,
-        color:
-          kind === "video"
-            ? "#3b82f6"
-            : kind === "broll"
-            ? "#10b981"
-            : kind === "bgm"
-            ? "#8b5cf6"
-            : "#f59e0b",
+        color: clipColorForKind(kind),
         zoomKeyframes: [],
       };
 
@@ -395,30 +605,46 @@ export const useEditorStore = create<EditorStore>((set, get) => {
           clips: [...s.project.clips, newClip],
         },
         selectedClipId: newClip.id,
+        selectedRegion: null,
       }));
     },
 
-    moveClip: (clipId, newStartTime, newTrackId) => {
-      pushHistory();
+    moveClip: (clipId, newStartTime, newTrackId, record = true) => {
+      const st = get();
+      const orig = st.project.clips.find((c) => c.id === clipId);
+      if (!orig) return;
+      const targetTrack = newTrackId ? st.project.tracks.find((t) => t.id === newTrackId) : undefined;
+      const canSwitch = !!targetTrack && targetTrack.id !== orig.trackId && clipCanLiveOn(orig, targetTrack);
+      if (record) pushHistory();
       set((s) => ({
         project: {
           ...s.project,
-          clips: s.project.clips.map((c) =>
-            c.id === clipId
-              ? {
-                  ...c,
-                  startTime: Math.max(0, newStartTime),
-                  trackId: newTrackId ?? c.trackId,
+          clips: s.project.clips.map((c) => {
+            if (c.id !== clipId) return c;
+            const next: Clip = { ...c, startTime: Math.max(0, newStartTime) };
+            if (canSwitch && targetTrack) {
+              const asset = s.project.assets.find((a) => a.id === c.assetId);
+              next.trackId = targetTrack.id;
+              if (asset) {
+                next.kind = clipKindForTrack(targetTrack.kind, asset.kind);
+                next.color = clipColorForKind(next.kind);
+                if (next.kind === "broll" && c.kind !== "broll") {
+                  next.muted = true;
+                  next.volume = 0;
+                } else if (next.kind === "video" && c.kind === "broll") {
+                  next.muted = false;
+                  next.volume = 1;
                 }
-              : c
-          ),
+              }
+            }
+            return next;
+          }),
         },
-        localZeroTokenOps: s.localZeroTokenOps + 1,
       }));
     },
 
-    trimClip: (clipId, sourceStart, sourceEnd, startTime) => {
-      pushHistory();
+    trimClip: (clipId, sourceStart, sourceEnd, startTime, record = true) => {
+      if (record) pushHistory();
       set((s) => ({
         project: {
           ...s.project,
@@ -581,6 +807,36 @@ export const useEditorStore = create<EditorStore>((set, get) => {
         selectedClipId: replacements[0].id,
         localZeroTokenOps: s.localZeroTokenOps + 1,
       }));
+    },
+
+    applyRoughCutAsRegions: (clipId, silences) => {
+      const clip = get().project.clips.find((c) => c.id === clipId);
+      if (!clip || silences.length === 0) return 0;
+      const spd = clip.speed <= 0.05 ? 1 : clip.speed;
+      const clipStart = clip.startTime;
+      const clipEnd = getClipEndTime(clip);
+      const regions: { start: number; end: number }[] = [];
+      for (const sil of silences) {
+        const a = Math.max(clip.sourceStart, sil.start);
+        const b = Math.min(clip.sourceEnd, sil.end);
+        if (b - a < MIN_REGION_SEC) continue;
+        const ta = Math.max(clipStart, clipStart + (a - clip.sourceStart) / spd);
+        const tb = Math.min(clipEnd, clipStart + (b - clip.sourceStart) / spd);
+        if (tb - ta >= MIN_REGION_SEC) regions.push({ start: ta, end: tb });
+      }
+      if (regions.length === 0) return 0;
+      pushHistory();
+      set((s) => ({
+        project: {
+          ...s.project,
+          cutRegions: mergeCuts([
+            ...(s.project.cutRegions ?? []),
+            ...regions.map((r) => ({ id: uid(), start: r.start, end: r.end })),
+          ]),
+        },
+        localZeroTokenOps: s.localZeroTokenOps + 1,
+      }));
+      return regions.length;
     },
 
     addTextOverlay: ({
@@ -917,11 +1173,19 @@ export const useEditorStore = create<EditorStore>((set, get) => {
             }
             break;
           case "cut_range": {
+            // Non-destructive: creates a removable CUT region instead of deleting media.
             const st = Number(a.startTime ?? 0);
             const en = Number(a.endTime ?? 0);
-            const ripple = a.ripple !== false;
-            get().cutRange(st, en, ripple);
-            logs.push(`Cut ${st.toFixed(1)}s–${en.toFixed(1)}s`);
+            const id = get().addCutRegion(st, en);
+            if (id) logs.push(`Cut region ${st.toFixed(1)}s–${en.toFixed(1)}s (non-destruktif)`);
+            break;
+          }
+          case "speed_range": {
+            const st = Number(a.startTime ?? 0);
+            const en = Number(a.endTime ?? 0);
+            const spd = Number(a.speed ?? 2);
+            const id = get().addSpeedRegion(st, en, spd);
+            if (id) logs.push(`Speed region ${spd}x ${st.toFixed(1)}s–${en.toFixed(1)}s`);
             break;
           }
           case "split_clip": {
@@ -950,7 +1214,7 @@ export const useEditorStore = create<EditorStore>((set, get) => {
             break;
           }
           case "set_speed": {
-            const spd = Math.max(0.25, Math.min(4, Number(a.speed ?? 1)));
+            const spd = Math.max(0.25, Math.min(16, Number(a.speed ?? 1)));
             const targetId =
               (typeof a.clipId === "string" ? a.clipId : null) ??
               get().selectedClipId ??

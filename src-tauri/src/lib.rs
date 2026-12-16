@@ -1,8 +1,11 @@
 mod ai;
 mod ai_worker;
+mod cursor_bake;
 mod cursor_tracker;
 mod media;
 mod project;
+mod publish;
+mod recorder;
 mod studio;
 
 use ai::{AiChatResponse, AiSettings, ChatMessage, OllamaStatus};
@@ -10,9 +13,11 @@ use ai_worker::{AudioFeedbackMemory, SidecarEnvironmentStatus, VisionProcessResu
 use cursor_tracker::{CursorRecordingResult, CursorTrackerState};
 use media::{ExportOptions, ExportResult, MediaProbeResult, RoughCutPreview, SystemCapabilities};
 use project::Project;
+use recorder::{CaptureSource, NativeRecorderState, NativeRecordingResult};
+use serde::{Deserialize, Serialize};
 use std::fs;
 use studio::{LocalBrollItem, ReferenceStyleAnalysis, StockBrollResult};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 #[tauri::command]
 fn get_system_capabilities(app: AppHandle) -> SystemCapabilities {
@@ -102,6 +107,183 @@ fn open_external_url(url: String) -> Result<(), String> {
             .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn fetch_youtube_suggestions(query: String) -> Result<Vec<String>, String> {
+    publish::fetch_youtube_suggestions(&query).await
+}
+
+#[tauri::command]
+async fn extract_video_thumbnail(
+    app: AppHandle,
+    video_path: String,
+    time_sec: f64,
+    headline: Option<String>,
+) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        publish::extract_video_thumbnail(&app, &video_path, time_sec, headline.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn save_temp_overlay_png(bytes: Vec<u8>) -> Result<String, String> {
+    let p = std::env::temp_dir().join(format!("cutcraft_ov_{}.png", uuid::Uuid::new_v4()));
+    fs::write(&p, &bytes).map_err(|e| format!("Gagal simpan overlay PNG: {}", e))?;
+    Ok(p.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn save_publish_bundle(
+    platform: String,
+    title: String,
+    body: String,
+    tags: String,
+    srt_content: String,
+) -> Result<String, String> {
+    publish::save_publish_bundle(&platform, &title, &body, &tags, &srt_content)
+}
+
+#[tauri::command]
+fn list_capture_sources() -> Vec<CaptureSource> {
+    recorder::list_capture_sources()
+}
+
+#[tauri::command]
+fn start_native_recording(
+    app: AppHandle,
+    state: State<'_, NativeRecorderState>,
+    tracker: State<'_, CursorTrackerState>,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    hide_os_cursor: bool,
+    mic_enabled: bool,
+    cursor_track: bool,
+) -> Result<String, String> {
+    recorder::start_native_recording(
+        &app,
+        &state,
+        &tracker,
+        x,
+        y,
+        width,
+        height,
+        hide_os_cursor,
+        mic_enabled,
+        cursor_track,
+    )
+}
+
+#[tauri::command]
+async fn stop_native_recording(
+    state: State<'_, NativeRecorderState>,
+    tracker: State<'_, CursorTrackerState>,
+) -> Result<NativeRecordingResult, String> {
+    recorder::stop_native_recording(&state, &tracker)
+}
+
+#[tauri::command]
+async fn open_recorder_hud(app: AppHandle) -> Result<(), String> {
+    if let Some(existing) = app.get_webview_window("recorder") {
+        let _ = existing.unminimize();
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        if let Some(main_win) = app.get_webview_window("main") {
+            let _ = main_win.minimize();
+        }
+        return Ok(());
+    }
+
+    let hud_w = 640.0;
+    let hud_h = 280.0;
+
+    // Compute exact logical screen coordinates so the floating pill is ALWAYS visible on any Windows DPI (100%–200%)
+    let mut builder = WebviewWindowBuilder::new(
+        &app,
+        "recorder",
+        WebviewUrl::App("index.html?mode=recorder".into()),
+    )
+    .title("CutCraft Recorder")
+    .inner_size(hud_w, hud_h)
+    .decorations(false)
+    .transparent(true)
+    .always_on_top(true)
+    .resizable(false)
+    .shadow(false)
+    .focused(true);
+
+    if let Ok(Some(mon)) = app.primary_monitor() {
+        let sf = mon.scale_factor();
+        let size = mon.size().to_logical::<f64>(sf);
+        let origin = mon.position().to_logical::<f64>(sf);
+        let pos_x = origin.x + ((size.width - hud_w) * 0.5).max(8.0);
+        let pos_y = origin.y + (size.height - hud_h - 56.0).max(24.0);
+        builder = builder.position(pos_x, pos_y);
+    } else {
+        builder = builder.center();
+    }
+
+    let rec_win = builder
+        .build()
+        .map_err(|e| format!("Gagal membuka floating recorder: {}", e))?;
+
+    let _ = rec_win.show();
+    let _ = rec_win.set_focus();
+
+    if let Some(main_win) = app.get_webview_window("main") {
+        let _ = main_win.minimize();
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+fn close_recorder_hud(app: AppHandle) -> Result<(), String> {
+    if let Some(rec_win) = app.get_webview_window("recorder") {
+        let _ = rec_win.close();
+    }
+    if let Some(main_win) = app.get_webview_window("main") {
+        let _ = main_win.unminimize();
+        let _ = main_win.show();
+        let _ = main_win.set_focus();
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RecorderFinishedPayload {
+    file_path: String,
+    apply_auto_zoom: bool,
+    cursor_result: CursorRecordingResult,
+}
+
+#[tauri::command]
+fn finish_recorder_hud(
+    app: AppHandle,
+    file_path: String,
+    apply_auto_zoom: bool,
+    cursor_result: CursorRecordingResult,
+) -> Result<(), String> {
+    let payload = RecorderFinishedPayload {
+        file_path,
+        apply_auto_zoom,
+        cursor_result,
+    };
+    let _ = app.emit_to("main", "recorder-finished", payload);
+    if let Some(rec_win) = app.get_webview_window("recorder") {
+        let _ = rec_win.close();
+    }
+    if let Some(main_win) = app.get_webview_window("main") {
+        let _ = main_win.unminimize();
+        let _ = main_win.show();
+        let _ = main_win.set_focus();
     }
     Ok(())
 }
@@ -198,8 +380,27 @@ async fn download_ytdlp_clip(
     url: String,
     start_sec: Option<f64>,
     end_sec: Option<f64>,
+    mode: Option<String>,
 ) -> Result<String, String> {
-    tokio::task::spawn_blocking(move || studio::download_url_via_ytdlp(&app, &url, start_sec, end_sec))
+    let m = mode.unwrap_or_else(|| "both".to_string());
+    tokio::task::spawn_blocking(move || studio::download_url_via_ytdlp(&app, &url, start_sec, end_sec, &m))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn get_ytdlp_status(app: AppHandle) -> studio::YtdlpStatus {
+    studio::ytdlp_status(&app)
+}
+
+#[tauri::command]
+async fn install_ytdlp(app: AppHandle, force: Option<bool>) -> Result<studio::YtdlpStatus, String> {
+    studio::install_ytdlp(&app, force.unwrap_or(false)).await
+}
+
+#[tauri::command]
+async fn create_template_media(app: AppHandle) -> Result<Vec<String>, String> {
+    tokio::task::spawn_blocking(move || studio::create_template_media(&app))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -311,9 +512,20 @@ async fn run_vision_effect(
 pub fn run() {
     tauri::Builder::default()
         .manage(CursorTrackerState::default())
+        .manage(NativeRecorderState::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .invoke_handler(tauri::generate_handler![
+            fetch_youtube_suggestions,
+            extract_video_thumbnail,
+            save_temp_overlay_png,
+            save_publish_bundle,
+            list_capture_sources,
+            start_native_recording,
+            stop_native_recording,
+            open_recorder_hud,
+            close_recorder_hud,
+            finish_recorder_hud,
             get_system_capabilities,
             probe_media,
             extract_waveform,
@@ -334,6 +546,9 @@ pub fn run() {
             search_stock_broll,
             download_broll,
             download_ytdlp_clip,
+            get_ytdlp_status,
+            install_ytdlp,
+            create_template_media,
             save_recorded_media,
             save_voiceover,
             enhance_studio_sound,

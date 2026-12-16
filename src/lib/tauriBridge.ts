@@ -184,6 +184,95 @@ export async function windowStartDragging(): Promise<void> {
   await getCurrentWindow().startDragging();
 }
 
+export interface CaptureSource {
+  id: string;
+  label: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  isPrimary: boolean;
+}
+
+export interface NativeRecordingResult {
+  filePath: string;
+  cursorResult: CursorRecordingResult;
+}
+
+export async function fetchYoutubeSuggestions(query: string): Promise<string[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<string[]>("fetch_youtube_suggestions", { query });
+}
+
+export async function extractVideoThumbnail(
+  videoPath: string,
+  timeSec: number,
+  headline?: string
+): Promise<string> {
+  return invoke<string>("extract_video_thumbnail", {
+    videoPath,
+    timeSec,
+    headline: headline?.trim() ? headline.trim() : null,
+  });
+}
+
+export async function saveTempOverlayPng(bytes: Uint8Array): Promise<string> {
+  if (!isTauriRuntime()) return "";
+  return invoke<string>("save_temp_overlay_png", { bytes: Array.from(bytes) });
+}
+
+export async function savePublishBundle(params: {
+  platform: "youtube" | "linkedin";
+  title: string;
+  body: string;
+  tags: string;
+  srtContent: string;
+}): Promise<string> {
+  return invoke<string>("save_publish_bundle", params);
+}
+
+export async function listCaptureSources(): Promise<CaptureSource[]> {
+  if (!isTauriRuntime()) {
+    return [{ id: "display-1", label: "Display 1 (1920×1080 • Utama)", x: 0, y: 0, width: 1920, height: 1080, isPrimary: true }];
+  }
+  return invoke<CaptureSource[]>("list_capture_sources");
+}
+
+export async function startNativeRecording(params: {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  hideOsCursor: boolean;
+  micEnabled: boolean;
+  cursorTrack: boolean;
+}): Promise<string> {
+  return invoke<string>("start_native_recording", params);
+}
+
+export async function stopNativeRecording(): Promise<NativeRecordingResult> {
+  return invoke<NativeRecordingResult>("stop_native_recording");
+}
+
+export async function openRecorderHud(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("open_recorder_hud");
+}
+
+export async function closeRecorderHud(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("close_recorder_hud");
+}
+
+export async function finishRecorderHud(
+  filePath: string,
+  applyAutoZoom: boolean,
+  cursorResult: CursorRecordingResult
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("finish_recorder_hud", { filePath, applyAutoZoom, cursorResult });
+}
+
 export async function startCursorTracking(): Promise<void> {
   if (!isTauriRuntime()) return;
   return invoke("start_cursor_tracking");
@@ -210,6 +299,7 @@ export async function loadAiSettings(): Promise<AiSettings> {
       geminiModel: "gemini-2.5-flash",
       pexelsApiKey: "",
       pixabayApiKey: "",
+      storageDir: "",
     };
   }
   return invoke<AiSettings>("load_ai_settings");
@@ -283,16 +373,40 @@ export async function downloadBroll(url: string, filenameHint: string): Promise<
   return invoke<string>("download_broll", { url, filenameHint });
 }
 
+export type YtdlpMode = "both" | "video" | "audio";
+
 export async function downloadYtdlpClip(
   url: string,
   startSec?: number,
-  endSec?: number
+  endSec?: number,
+  mode: YtdlpMode = "both"
 ): Promise<string> {
   return invoke<string>("download_ytdlp_clip", {
     url,
     startSec: startSec ?? null,
     endSec: endSec ?? null,
+    mode,
   });
+}
+
+export interface YtdlpStatus {
+  found: boolean;
+  path: string;
+  version: string;
+  source: "local" | "bundled" | "path" | "missing";
+}
+
+export async function getYtdlpStatus(): Promise<YtdlpStatus> {
+  if (!isTauriRuntime()) return { found: false, path: "", version: "", source: "missing" };
+  return invoke<YtdlpStatus>("get_ytdlp_status");
+}
+
+export async function installYtdlp(force = false): Promise<YtdlpStatus> {
+  return invoke<YtdlpStatus>("install_ytdlp", { force });
+}
+
+export async function createTemplateMedia(): Promise<string[]> {
+  return invoke<string[]>("create_template_media");
 }
 
 export async function saveRecordedMedia(bytes: Uint8Array, prefix: string): Promise<string> {

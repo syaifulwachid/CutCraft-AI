@@ -19,6 +19,8 @@ pub struct AiSettings {
     pub pexels_api_key: String,
     #[serde(default)]
     pub pixabay_api_key: String,
+    #[serde(default)]
+    pub storage_dir: String,
 }
 
 impl Default for AiSettings {
@@ -35,6 +37,7 @@ impl Default for AiSettings {
             gemini_model: "gemini-2.5-flash".to_string(),
             pexels_api_key: String::new(),
             pixabay_api_key: String::new(),
+            storage_dir: String::new(),
         }
     }
 }
@@ -157,7 +160,7 @@ ALWAYS respond with valid JSON ONLY (no markdown fences, no extra text outside J
 
 Available tools (leave "actions": [] if user is only asking a question):
 1. "auto_rough_cut": { "clipId": "<optional clip id>", "noiseDb": -30, "minSilenceSec": 0.45, "paddingSec": 0.08 }
-2. "cut_range": { "startTime": 5.0, "endTime": 10.0, "ripple": true }
+2. "cut_range": { "startTime": 5.0, "endTime": 10.0 } (NON-destructive CUT region: the span is skipped in preview/export, user can remove the region to restore it)
 3. "split_clip": { "clipId": "<optional clip id>", "time": 12.5 }
 4. "delete_clip": { "clipId": "<clip id>" }
 5. "set_volume": { "clipId": "<optional clip id>", "volume": 1.25 }
@@ -172,6 +175,7 @@ Available tools (leave "actions": [] if user is only asking a question):
 14. "search_broll": { "query": "typing on laptop" }
 15. "generate_sfx": { "preset": "whoosh"|"pop"|"click"|"chime"|"impact"|"riser", "time": 2.0 }
 16. "generate_bgm": { "mood": "tech"|"suspense"|"triumphant"|"inspirational"|"lofi", "duration": 20.0, "bpm": 105 }
+17. "speed_range": { "startTime": 4.0, "endTime": 9.0, "speed": 2.0 } (NON-destructive SPEED region, 0.25..16x)
 
 Keep replies concise and actionable. Prefer non-destructive tool calls over asking the user to do manual work."##;
 

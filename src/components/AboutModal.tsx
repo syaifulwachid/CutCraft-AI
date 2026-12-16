@@ -39,6 +39,19 @@ const PRO_PRODUCTS = [
   },
 ];
 
+const AI_SUITE = [
+  "1. Auto Rough Cut",
+  "2. Smart B-Roll + yt-dlp",
+  "3. HTML Motion Graphics",
+  "4. Storyboard (Accept/Revise)",
+  "5. Reverse Style Cloner",
+  "6. Screen Rec + Auto-Zoom",
+  "7. Eye Contact Correction",
+  "8. RVM ONNX Rotoscoping",
+  "9. Local SFX + Auto-Sync",
+  "10. Mood BGM + Feedback",
+];
+
 const CONTACTS = [
   { label: "Ecosystem Website", url: ECOSYSTEM_URL, icon: Globe, accent: "text-sky-300" },
   { label: "GitHub", url: "https://github.com/syaifulwachid", icon: Github, accent: "text-slate-200" },
@@ -175,6 +188,27 @@ export const AboutModal: React.FC<AboutModalProps> = ({ onClose }) => {
                     <ExternalLink className="w-2.5 h-2.5" />
                   </div>
                 </button>
+              ))}
+            </div>
+          </div>
+
+          {/* 10-Repo AI Suite (moved here from the media panel) */}
+          <div className="space-y-2">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>10-Repo AI Suite (10/10 Aktif)</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              {AI_SUITE.map((m) => (
+                <div
+                  key={m}
+                  className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[#0d1019] border border-[#222b40] text-[11px]"
+                >
+                  <span className="text-slate-300">{m}</span>
+                  <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 text-[10px] font-medium">
+                    Active
+                  </span>
+                </div>
               ))}
             </div>
           </div>

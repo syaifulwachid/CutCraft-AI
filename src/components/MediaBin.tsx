@@ -2,6 +2,8 @@ import React from "react";
 import {
   Film,
   Image as ImageIcon,
+  Info,
+  LayoutTemplate,
   Layers,
   Music,
   Palette,
@@ -12,32 +14,26 @@ import {
 } from "lucide-react";
 import { useEditorStore } from "../store/useEditorStore";
 import { formatTimecode } from "../types";
+import { startAssetDrag } from "../lib/assetDrag";
+import { trackAccepts } from "../lib/regions";
 
 interface MediaBinProps {
+  onOpenAbout: () => void;
+  onOpenTemplates: () => void;
   onImportMedia: () => void;
   onOpenRecorder: () => void;
   isImporting: boolean;
 }
 
-const MODULES_ROADMAP = [
-  { name: "1. Auto Rough Cut", ready: true },
-  { name: "2. Smart B-Roll + yt-dlp", ready: true },
-  { name: "3. HTML Motion Graphics", ready: true },
-  { name: "4. Storyboard (Accept/Revise)", ready: true },
-  { name: "5. Reverse Style Cloner", ready: true },
-  { name: "6. Screen Rec + Auto-Zoom", ready: true },
-  { name: "7. Eye Contact Correction", ready: true },
-  { name: "8. RVM ONNX Rotoscoping", ready: true },
-  { name: "9. Local SFX + Auto-Sync", ready: true },
-  { name: "10. Mood BGM + Feedback", ready: true },
-];
-
 export const MediaBin: React.FC<MediaBinProps> = ({
+  onOpenAbout,
+  onOpenTemplates,
   onImportMedia,
   onOpenRecorder,
   isImporting,
 }) => {
   const assets = useEditorStore((s) => s.project.assets);
+  const tracks = useEditorStore((s) => s.project.tracks);
   const addAssetToTimeline = useEditorStore((s) => s.addAssetToTimeline);
   const setRightTab = useEditorStore((s) => s.setRightTab);
   const addStoryboardCard = useEditorStore((s) => s.addStoryboardCard);
@@ -49,6 +45,21 @@ export const MediaBin: React.FC<MediaBinProps> = ({
         <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
           Media & Tools
         </span>
+        <div className="flex items-center gap-1">
+        <button
+          onClick={onOpenTemplates}
+          className="p-1 rounded-md hover:bg-[#1a2030] text-slate-400 hover:text-amber-300 cursor-pointer"
+          title="Template proyek (demo semua fitur)"
+        >
+          <LayoutTemplate className="w-3.5 h-3.5" />
+        </button>
+        <button
+          onClick={onOpenAbout}
+          className="p-1 rounded-md hover:bg-[#1a2030] text-slate-400 hover:text-sky-300 cursor-pointer"
+          title="Info program & 10-Repo AI Suite"
+        >
+          <Info className="w-3.5 h-3.5" />
+        </button>
         <button
           onClick={onImportMedia}
           disabled={isImporting}
@@ -57,6 +68,7 @@ export const MediaBin: React.FC<MediaBinProps> = ({
           <Upload className="w-3 h-3" />
           <span>{isImporting ? "Probing..." : "Import"}</span>
         </button>
+        </div>
       </div>
 
       {/* Quick Studio Actions */}
@@ -126,7 +138,9 @@ export const MediaBin: React.FC<MediaBinProps> = ({
           assets.map((asset) => (
             <div
               key={asset.id}
-              className="group p-2 rounded-lg bg-[#151a27] hover:bg-[#1b2233] border border-[#232b3f] transition"
+              onMouseDown={(e) => startAssetDrag(e, asset)}
+              title="Tarik ke lane timeline yang diinginkan"
+              className="group p-2 rounded-lg bg-[#151a27] hover:bg-[#1b2233] border border-[#232b3f] transition cursor-grab active:cursor-grabbing select-none"
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
@@ -149,12 +163,36 @@ export const MediaBin: React.FC<MediaBinProps> = ({
                     </div>
                   </div>
                 </div>
+              </div>
+              <div className="mt-1.5 flex items-center gap-1" onMouseDown={(e) => e.stopPropagation()}>
+                {(
+                  [
+                    { id: "track-video", label: "V1" },
+                    { id: "track-broll", label: "V2" },
+                    { id: "track-sfx", label: "A1" },
+                    { id: "track-bgm", label: "A2" },
+                  ] as const
+                )
+                  .filter((l) => {
+                    const t = tracks.find((x) => x.id === l.id);
+                    return t && trackAccepts(t.kind, asset.kind);
+                  })
+                  .map((l) => (
+                    <button
+                      key={l.id}
+                      onClick={() => addAssetToTimeline(asset.id, l.id)}
+                      className="px-1.5 py-0.5 rounded bg-sky-500/15 hover:bg-sky-500/35 text-sky-300 text-[10px] font-semibold cursor-pointer"
+                      title={`Taruh di lane ${l.label}`}
+                    >
+                      +{l.label}
+                    </button>
+                  ))}
                 <button
                   onClick={() => addAssetToTimeline(asset.id)}
-                  className="p-1 rounded bg-sky-500/20 hover:bg-sky-500/40 text-sky-300 transition shrink-0 cursor-pointer"
-                  title="Add to Timeline"
+                  className="ml-auto p-1 rounded bg-sky-500/20 hover:bg-sky-500/40 text-sky-300 cursor-pointer"
+                  title="Tambah otomatis (lane terbaik)"
                 >
-                  <Plus className="w-3.5 h-3.5" />
+                  <Plus className="w-3 h-3" />
                 </button>
               </div>
             </div>
@@ -162,28 +200,6 @@ export const MediaBin: React.FC<MediaBinProps> = ({
         )}
       </div>
 
-      {/* 10-Module Ecosystem Status */}
-      <div className="p-2.5 border-t border-[#1d2333] bg-[#0b0e15] max-h-44 overflow-y-auto">
-        <div className="text-[10px] font-semibold uppercase tracking-wider text-emerald-400 mb-1.5">
-          10-Repo AI Suite (10/10 Active)
-        </div>
-        <div className="space-y-1">
-          {MODULES_ROADMAP.map((m) => (
-            <div key={m.name} className="flex items-center justify-between text-[10px]">
-              <span className={m.ready ? "text-slate-300" : "text-slate-500"}>{m.name}</span>
-              <span
-                className={
-                  m.ready
-                    ? "px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-medium"
-                    : "px-1.5 py-0.5 rounded bg-slate-800 text-slate-500"
-                }
-              >
-                {m.ready ? "Active" : "Phase 3"}
-              </span>
-            </div>
-          ))}
-        </div>
-      </div>
     </aside>
   );
 };

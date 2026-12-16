@@ -442,6 +442,22 @@ pub fn analyze_rough_cut(
     })
 }
 
+/// Builds a chained `atempo` filter so any speed in 0.1x..16x works (a single atempo only supports 0.5..2.0).
+fn atempo_chain(speed: f64) -> String {
+    let mut s = speed.clamp(0.1, 16.0);
+    let mut parts: Vec<String> = Vec::new();
+    while s > 2.0 {
+        parts.push("atempo=2.0".to_string());
+        s /= 2.0;
+    }
+    while s < 0.5 {
+        parts.push("atempo=0.5".to_string());
+        s /= 0.5;
+    }
+    parts.push(format!("atempo={:.4}", s));
+    parts.join(",")
+}
+
 pub fn export_project_video(
     app: &AppHandle,
     project: &Project,
@@ -582,9 +598,9 @@ pub fn export_project_video(
         total_dur += seg_dur;
 
         if options.include_audio && options.format != "gif" && *has_audio && !clip.muted && !muted_tracks.contains(clip.track_id.as_str()) {
-            let atempo = spd.clamp(0.5, 2.0);
+            let atempo = atempo_chain(spd);
             filter_parts.push(format!(
-                "[{}:a]atrim=start={:.4}:end={:.4},asetpts=PTS-STARTPTS,atempo={:.4},volume={:.3},aformat=sample_rates=48000:channel_layouts=stereo[{}]",
+                "[{}:a]atrim=start={:.4}:end={:.4},asetpts=PTS-STARTPTS,{},volume={:.3},aformat=sample_rates=48000:channel_layouts=stereo[{}]",
                 in_idx, clip.source_start, clip.source_end, atempo, clip.volume, a_label
             ));
         } else {
@@ -604,6 +620,27 @@ pub fn export_project_video(
     ));
 
     let mut current_v = "vbase".to_string();
+
+    // Bake 60Hz Animated Cursor + Click Ripple + Spotlight BEFORE Zoom & Wallpaper Frame
+    // so the cursor stays 100% pixel-locked during camera zooms (matching PreviewPlayer.tsx).
+    let main_clip_refs: Vec<&crate::project::Clip> = main_inputs.iter().map(|(_, c, _)| *c).collect();
+    let _cursor_guard = crate::cursor_bake::render_cursor_overlay(
+        &ffmpeg,
+        project,
+        &main_clip_refs,
+        w,
+        h,
+        fps,
+        total_dur,
+    )?;
+    if let Some(ref cur_file) = _cursor_guard {
+        let cur_idx = register_path(&cur_file.path.to_string_lossy());
+        filter_parts.push(format!(
+            "[{}][{}:v]overlay=0:0:shortest=1:format=auto[vcur]",
+            current_v, cur_idx
+        ));
+        current_v = "vcur".to_string();
+    }
 
     // Bake smooth animated Zoom-In & Zoom-Out blocks from dedicated ZOOM track!
     let mut zoom_blocks: Vec<_> = project
@@ -652,7 +689,7 @@ pub fn export_project_video(
         current_v = next_v;
     }
 
-    // Apply OpenScreen / Klipt Wallpaper Frame & Padding
+    // Apply Canvas Wallpaper Frame & Padding
     let pad_ratio = project.canvas_frame.padding.clamp(0.0, 0.14);
     if options.include_frame && project.canvas_frame.wallpaper != "none" && pad_ratio > 0.005 {
         let bg_hex = match project.canvas_frame.wallpaper.as_str() {
@@ -698,17 +735,48 @@ pub fn export_project_video(
         current_v = next_v;
     }
 
-    // Apply Tutorial Annotations & Motion Overlays (Highlight Boxes via drawbox, Text/Keycaps via drawtext)
+    // Apply Tutorial Annotations & Motion Overlays (WYSIWYG transparent PNG first, drawtext fallback)
+    let visible_tracks: std::collections::HashSet<&str> = project
+        .tracks
+        .iter()
+        .filter(|t| t.visible)
+        .map(|t| t.id.as_str())
+        .collect();
     let overlays: Vec<_> = project
         .clips
         .iter()
-        .filter(|c| c.kind == "overlay")
+        .filter(|c| c.kind == "overlay" && visible_tracks.contains(c.track_id.as_str()))
         .collect();
+
+    struct TempPngGuard(Vec<String>);
+    impl Drop for TempPngGuard {
+        fn drop(&mut self) {
+            for p in &self.0 {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+    }
+    let mut _temp_ov_guard = TempPngGuard(Vec::new());
 
     for (idx, ov) in overlays.iter().enumerate() {
         let style = ov.overlay_style.as_deref().unwrap_or("title");
         let start = ov.start_time;
         let end = ov.end_time();
+
+        // WYSIWYG pre-rendered transparent PNG from editor canvas
+        if let Some(ref png_path) = ov.rendered_overlay_path {
+            if std::path::Path::new(png_path).exists() {
+                let ov_in = register_path(png_path);
+                _temp_ov_guard.0.push(png_path.clone());
+                let next_v = format!("vovpng{}", idx);
+                filter_parts.push(format!(
+                    "[{}][{}:v]overlay=0:0:enable='between(t,{:.3},{:.3})':format=auto[{}]",
+                    current_v, ov_in, start, end, next_v
+                ));
+                current_v = next_v;
+                continue;
+            }
+        }
 
         if style == "highlight-box" {
             let next_v = format!("vbox{}", idx);

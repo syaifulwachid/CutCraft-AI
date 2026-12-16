@@ -367,11 +367,29 @@ pub async fn search_stock_broll(
     }
 }
 
-pub fn app_media_dir(subdir: &str) -> PathBuf {
-    let base = dirs::video_dir()
+pub fn default_media_root() -> PathBuf {
+    dirs::video_dir()
         .or_else(dirs::document_dir)
-        .unwrap_or_else(|| PathBuf::from("."));
-    let dir = base.join("CutCraftAI").join(subdir);
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("CutCraftAI")
+}
+
+pub fn resolved_media_root() -> PathBuf {
+    let custom = crate::ai::load_settings().storage_dir;
+    let trimmed = custom.trim();
+    if !trimmed.is_empty() {
+        let p = PathBuf::from(trimmed);
+        if fs::create_dir_all(&p).is_ok() {
+            return p;
+        }
+    }
+    let def = default_media_root();
+    let _ = fs::create_dir_all(&def);
+    def
+}
+
+pub fn app_media_dir(subdir: &str) -> PathBuf {
+    let dir = resolved_media_root().join(subdir);
     let _ = fs::create_dir_all(&dir);
     dir
 }
@@ -405,52 +423,197 @@ pub async fn download_broll_file(url: &str, filename_hint: &str) -> Result<Strin
     Ok(out_path.to_string_lossy().to_string())
 }
 
-/// Download video clip from YouTube / URL via yt-dlp if installed on PATH
+// ---------------------------------------------------------------------------
+// yt-dlp management (auto-install into %LOCALAPPDATA%\CutCraftAI\bin)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YtdlpStatus {
+    pub found: bool,
+    pub path: String,
+    pub version: String,
+    pub source: String, // "local" | "bundled" | "path" | "missing"
+}
+
+fn ytdlp_local_path() -> PathBuf {
+    let base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
+    let dir = base.join("CutCraftAI").join("bin");
+    let _ = fs::create_dir_all(&dir);
+    dir.join(if cfg!(target_os = "windows") { "yt-dlp.exe" } else { "yt-dlp" })
+}
+
+fn ytdlp_version_of(path: &Path) -> Option<String> {
+    let mut cmd = Command::new(path);
+    hide_window(&mut cmd);
+    let out = cmd.arg("--version").output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let v = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if v.is_empty() { None } else { Some(v) }
+}
+
+pub fn ytdlp_status(app: &AppHandle) -> YtdlpStatus {
+    let local = ytdlp_local_path();
+    if local.exists() {
+        if let Some(v) = ytdlp_version_of(&local) {
+            return YtdlpStatus { found: true, path: local.to_string_lossy().to_string(), version: v, source: "local".into() };
+        }
+    }
+    let bundled = resolve_binary(app, "yt-dlp");
+    if bundled.is_absolute() && bundled.exists() {
+        if let Some(v) = ytdlp_version_of(&bundled) {
+            return YtdlpStatus { found: true, path: bundled.to_string_lossy().to_string(), version: v, source: "bundled".into() };
+        }
+    }
+    let on_path = PathBuf::from(if cfg!(target_os = "windows") { "yt-dlp.exe" } else { "yt-dlp" });
+    if let Some(v) = ytdlp_version_of(&on_path) {
+        return YtdlpStatus { found: true, path: on_path.to_string_lossy().to_string(), version: v, source: "path".into() };
+    }
+    YtdlpStatus { found: false, path: String::new(), version: String::new(), source: "missing".into() }
+}
+
+/// Downloads the official standalone yt-dlp binary (GitHub releases) into the CutCraft bin folder.
+pub async fn install_ytdlp(app: &AppHandle, force: bool) -> Result<YtdlpStatus, String> {
+    let current = ytdlp_status(app);
+    if current.found && !force {
+        return Ok(current);
+    }
+    let target = ytdlp_local_path();
+    let url = if cfg!(target_os = "windows") {
+        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe"
+    } else {
+        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp"
+    };
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(300))
+        .user_agent("CutCraftAI/0.2")
+        .build()
+        .map_err(|e| e.to_string())?;
+    let resp = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| format!("Gagal mengunduh yt-dlp (cek koneksi internet): {}", e))?;
+    if !resp.status().is_success() {
+        return Err(format!("Gagal mengunduh yt-dlp: HTTP {}", resp.status()));
+    }
+    let bytes = resp.bytes().await.map_err(|e| format!("Gagal membaca unduhan yt-dlp: {}", e))?;
+    if bytes.len() < 1_000_000 {
+        return Err("File yt-dlp yang diunduh tidak valid (terlalu kecil).".to_string());
+    }
+    let tmp = target.with_extension("download");
+    fs::write(&tmp, &bytes).map_err(|e| format!("Gagal menyimpan yt-dlp: {}", e))?;
+    if target.exists() {
+        let _ = fs::remove_file(&target);
+    }
+    fs::rename(&tmp, &target).map_err(|e| format!("Gagal memasang yt-dlp: {}", e))?;
+    let st = ytdlp_status(app);
+    if st.found { Ok(st) } else { Err("yt-dlp terunduh tetapi tidak bisa dijalankan.".to_string()) }
+}
+
+/// Download video/audio clip from YouTube / URL via yt-dlp.
+/// `mode`: "both" (H.264 MP4 + AAC), "video" (H.264 MP4 video-only), or "audio" (MP3 only).
 pub fn download_url_via_ytdlp(
     app: &AppHandle,
     url: &str,
     start_sec: Option<f64>,
     end_sec: Option<f64>,
+    mode: &str,
 ) -> Result<String, String> {
-    let dir = app_media_dir("broll");
+    let status = ytdlp_status(app);
+    if !status.found {
+        return Err("yt-dlp belum terpasang. Klik tombol 'Install' di tab B-Roll lalu coba lagi.".to_string());
+    }
+
+    let mode_norm = match mode {
+        "video" | "audio" | "both" => mode,
+        _ => "both",
+    };
+    let subdir = if mode_norm == "audio" { "bgm" } else { "broll" };
+    let dir = app_media_dir(subdir);
     let ts = chrono::Utc::now().timestamp();
-    let out_path = dir.join(format!("clip_{}.mp4", ts));
+    let out_path = match mode_norm {
+        "audio" => dir.join(format!("yt_audio_{}.mp3", ts)),
+        "video" => dir.join(format!("yt_video_{}.mp4", ts)),
+        _ => dir.join(format!("yt_clip_{}.mp4", ts)),
+    };
     let ffmpeg_dir = resolve_binary(app, "ffmpeg")
         .parent()
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_default();
 
-    let mut cmd = Command::new("yt-dlp");
+    let mut cmd = Command::new(&status.path);
     hide_window(&mut cmd);
-    cmd.args([
-        "-f",
-        "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
-        "--merge-output-format",
-        "mp4",
-        "-o",
-        &out_path.to_string_lossy(),
-    ]);
+    cmd.stdin(std::process::Stdio::null());
+    cmd.args(["--no-playlist", "--no-warnings", "--windows-filenames"]);
 
-    if !ffmpeg_dir.is_empty() {
+    match mode_norm {
+        "audio" => {
+            // yt-dlp -o with explicit template without extension avoids double .mp3.mp3 when extracting audio
+            let stem_tpl = dir.join(format!("yt_audio_{}.%(ext)s", ts));
+            cmd.args([
+                "-x",
+                "--audio-format",
+                "mp3",
+                "--audio-quality",
+                "0",
+                "-o",
+                &stem_tpl.to_string_lossy(),
+            ]);
+        }
+        "video" => {
+            cmd.args([
+                "-f",
+                "bestvideo[height<=1080][ext=mp4]/bestvideo[height<=1080]/bestvideo",
+                "-S",
+                "vcodec:h264,res:1080,ext:mp4",
+                "--remux-video",
+                "mp4",
+                "-o",
+                &out_path.to_string_lossy(),
+            ]);
+        }
+        _ => {
+            cmd.args([
+                "-S",
+                "vcodec:h264,res:1080,acodec:aac,ext:mp4:m4a",
+                "--merge-output-format",
+                "mp4",
+                "-o",
+                &out_path.to_string_lossy(),
+            ]);
+        }
+    }
+
+    if !ffmpeg_dir.is_empty() && ffmpeg_dir != "." {
         cmd.args(["--ffmpeg-location", &ffmpeg_dir]);
     }
 
     if let (Some(s), Some(e)) = (start_sec, end_sec) {
         if e > s {
-            cmd.args(["--download-sections", &format!("*{:.1}-{:.1}", s, e)]);
+            cmd.args(["--download-sections", &format!("*{:.1}-{:.1}", s, e), "--force-keyframes-at-cuts"]);
         }
     }
 
     cmd.arg(url);
 
-    let output = cmd.output().map_err(|_| {
-        "yt-dlp tidak ditemukan di PATH Windows. Instal dengan: winget install yt-dlp.yt-dlp"
-            .to_string()
-    })?;
+    let output = cmd
+        .output()
+        .map_err(|e| format!("Gagal menjalankan yt-dlp: {}", e))?;
 
     if !output.status.success() {
         let err = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("yt-dlp gagal: {}", err.lines().last().unwrap_or("error")));
+        let tail: Vec<&str> = err.lines().filter(|l| !l.trim().is_empty()).collect();
+        let msg = tail
+            .iter()
+            .rev()
+            .find(|l| l.contains("ERROR"))
+            .copied()
+            .or_else(|| tail.last().copied())
+            .unwrap_or("error tidak diketahui");
+        return Err(format!("yt-dlp gagal: {}", msg));
     }
 
     if out_path.exists() {
@@ -458,6 +621,51 @@ pub fn download_url_via_ytdlp(
     } else {
         Err("File hasil unduhan yt-dlp tidak ditemukan.".to_string())
     }
+}
+
+/// Generates deterministic demo media (screen-like clip with speech-like gaps + b-roll clip)
+/// used by the "Full Feature" project templates. 100% local via bundled FFmpeg.
+pub fn create_template_media(app: &AppHandle) -> Result<Vec<String>, String> {
+    let ffmpeg = resolve_binary(app, "ffmpeg");
+    let dir = app_media_dir("templates");
+    let screen = dir.join("demo_screen.mp4");
+    let broll = dir.join("demo_broll.mp4");
+
+    if !screen.exists() {
+        let mut cmd = Command::new(&ffmpeg);
+        hide_window(&mut cmd);
+        let out = cmd
+            .args([
+                "-y",
+                "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30:duration=24",
+                "-f", "lavfi", "-i", "aevalsrc='if(lt(mod(t,6),4),0.25*sin(2*PI*(220+60*sin(t*3))*t),0)':s=48000:d=24",
+                "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-g", "30",
+                "-c:a", "aac", "-b:a", "128k", "-shortest",
+            ])
+            .arg(&screen)
+            .output()
+            .map_err(|e| format!("FFmpeg tidak bisa dijalankan: {}", e))?;
+        if !out.status.success() {
+            return Err(format!("Gagal membuat demo screen clip: {}", String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("")));
+        }
+    }
+    if !broll.exists() {
+        let mut cmd = Command::new(&ffmpeg);
+        hide_window(&mut cmd);
+        let out = cmd
+            .args([
+                "-y",
+                "-f", "lavfi", "-i", "rgbtestsrc=size=1280x720:rate=30:duration=10",
+                "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-g", "30", "-an",
+            ])
+            .arg(&broll)
+            .output()
+            .map_err(|e| format!("FFmpeg tidak bisa dijalankan: {}", e))?;
+        if !out.status.success() {
+            return Err(format!("Gagal membuat demo b-roll clip: {}", String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("")));
+        }
+    }
+    Ok(vec![screen.to_string_lossy().to_string(), broll.to_string_lossy().to_string()])
 }
 
 /// Saves recorded Screen/Webcam WebM bytes from frontend and remuxes cleanly to MP4 via bundled FFmpeg
@@ -550,7 +758,7 @@ pub fn save_voiceover_audio(
     }
 }
 
-/// 1-Click Studio Sound Enhancement (Klipt / Sous Chef style: noise removal + compressor + loudnorm, 0 tokens!)
+/// 1-Click Studio Sound Enhancement (noise removal + compressor + loudnorm, 0 tokens!)
 pub fn enhance_studio_audio(app: &AppHandle, input_path: &str) -> Result<String, String> {
     let dir = app_media_dir("enhanced");
     let ts = chrono::Utc::now().timestamp();

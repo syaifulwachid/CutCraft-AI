@@ -176,7 +176,7 @@ impl CursorTrackerState {
     }
 }
 
-/// OpenScreen-style Smart Auto-Zoom clustering:
+/// Smart Auto-Zoom clustering:
 /// Groups nearby clicks (in time & space) into silky Zoom-In -> Follow -> Zoom-Out regions
 pub fn cluster_clicks_to_zooms(clicks: &[&CursorSample]) -> Vec<SuggestedZoomRegion> {
     if clicks.is_empty() {

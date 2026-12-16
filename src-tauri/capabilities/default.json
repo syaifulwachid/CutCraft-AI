@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default capabilities for CutCraft AI",
-  "windows": ["main"],
+  "windows": ["main", "recorder"],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging",

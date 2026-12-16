@@ -14,6 +14,10 @@ import { useEditorStore } from "../store/useEditorStore";
 import {
   downloadBroll,
   downloadYtdlpClip,
+  getYtdlpStatus,
+  installYtdlp,
+  type YtdlpMode,
+  type YtdlpStatus,
   pickFolder,
   scanLocalBroll,
   searchStockBroll,
@@ -22,11 +26,26 @@ import type { LocalBrollItem, StockBrollResult } from "../types";
 
 interface BrollTabProps {
   onInsertBrollFile: (filePath: string) => Promise<void>;
+  onInsertAudioFile: (
+    filePath: string,
+    trackId: "track-sfx" | "track-bgm",
+    atTime: number,
+    volume: number
+  ) => Promise<void>;
   onOpenSettings: () => void;
 }
 
-export const BrollTab: React.FC<BrollTabProps> = ({ onInsertBrollFile, onOpenSettings }) => {
-  const { aiSettings, brollSearchQuery, setBrollSearchQuery, incrementLocalOps } = useEditorStore();
+export const BrollTab: React.FC<BrollTabProps> = ({
+  onInsertBrollFile,
+  onInsertAudioFile,
+  onOpenSettings,
+}) => {
+  const aiSettings = useEditorStore((s) => s.aiSettings);
+  const brollSearchQuery = useEditorStore((s) => s.brollSearchQuery);
+  const setBrollSearchQuery = useEditorStore((s) => s.setBrollSearchQuery);
+  const incrementLocalOps = useEditorStore((s) => s.incrementLocalOps);
+  const [ytStatus, setYtStatus] = useState<YtdlpStatus | null>(null);
+  const [ytInstalling, setYtInstalling] = useState(false);
 
   const [sourceMode, setSourceMode] = useState<"local" | "stock" | "ytdlp">("local");
   const [localFolder, setLocalFolder] = useState("");
@@ -36,6 +55,7 @@ export const BrollTab: React.FC<BrollTabProps> = ({ onInsertBrollFile, onOpenSet
   const [ytUrl, setYtUrl] = useState("");
   const [ytStart, setYtStart] = useState("0");
   const [ytEnd, setYtEnd] = useState("10");
+  const [ytMode, setYtMode] = useState<YtdlpMode>("both");
   const [loading, setLoading] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -113,16 +133,57 @@ export const BrollTab: React.FC<BrollTabProps> = ({ onInsertBrollFile, onOpenSet
     }
   };
 
+  useEffect(() => {
+    if (sourceMode === "ytdlp") getYtdlpStatus().then(setYtStatus).catch(() => {});
+  }, [sourceMode]);
+
+  const handleInstallYtdlp = async (force = false) => {
+    setYtInstalling(true);
+    setMessage(force ? "Memperbarui yt-dlp..." : "Mengunduh yt-dlp (± 18 MB, sekali saja)...");
+    try {
+      const st = await installYtdlp(force);
+      setYtStatus(st);
+      setMessage(`yt-dlp siap (versi ${st.version}).`);
+    } catch (err) {
+      setMessage(String(err));
+    } finally {
+      setYtInstalling(false);
+    }
+  };
+
   const handleDownloadYtdlp = async () => {
     if (!ytUrl.trim()) return;
     setLoading(true);
     setMessage(null);
     try {
+      // auto-install yt-dlp on first use
+      let st = ytStatus ?? (await getYtdlpStatus());
+      if (!st.found) {
+        setMessage("yt-dlp belum ada — mengunduh otomatis (sekali saja)...");
+        st = await installYtdlp(false);
+        setYtStatus(st);
+      }
+      setMessage(
+        ytMode === "audio"
+          ? "Mengunduh & mengekstrak audio MP3..."
+          : ytMode === "video"
+          ? "Mengunduh video saja (tanpa audio)..."
+          : "Mengunduh video + audio MP4..."
+      );
       const s = ytStart.trim() ? Number(ytStart) : undefined;
       const e = ytEnd.trim() ? Number(ytEnd) : undefined;
-      const savedPath = await downloadYtdlpClip(ytUrl.trim(), s, e);
-      await onInsertBrollFile(savedPath);
-      setMessage("Klip berhasil diunduh via yt-dlp & dipasang ke track V2 B-Roll!");
+      const savedPath = await downloadYtdlpClip(ytUrl.trim(), s, e, ytMode);
+      if (ytMode === "audio") {
+        await onInsertAudioFile(savedPath, "track-bgm", useEditorStore.getState().playhead, 0.85);
+        setMessage("Audio MP3 berhasil diunduh & dipasang ke track A2 BGM!");
+      } else {
+        await onInsertBrollFile(savedPath);
+        setMessage(
+          ytMode === "video"
+            ? "Video (tanpa audio) berhasil diunduh & dipasang ke track V2!"
+            : "Video + Audio berhasil diunduh & dipasang ke track V2!"
+        );
+      }
     } catch (err) {
       setMessage(String(err));
     } finally {
@@ -323,32 +384,73 @@ export const BrollTab: React.FC<BrollTabProps> = ({ onInsertBrollFile, onOpenSet
         <div className="p-3 rounded-xl bg-[#131826] border border-[#232b40] space-y-2.5">
           <div className="text-[11px] font-semibold text-white">Download Klip dari URL (yt-dlp)</div>
           <p className="text-[10px] text-slate-400">
-            Tarik potongan B-Roll langsung dari YouTube/URL ke Track V2 (memerlukan <code>yt-dlp</code> di PATH).
+            Tarik potongan B-Roll langsung dari YouTube/URL ke Track V2 (yt-dlp dipasang otomatis).
           </p>
+          <div className="flex items-center justify-between text-[10px] px-2 py-1 rounded bg-[#0c0f17] border border-[#242d45]">
+            <span className={ytStatus?.found ? "text-emerald-400" : "text-amber-300"}>
+              {ytStatus?.found ? `yt-dlp ${ytStatus.version} (${ytStatus.source})` : "yt-dlp belum terpasang"}
+            </span>
+            <button
+              onClick={() => handleInstallYtdlp(!!ytStatus?.found)}
+              disabled={ytInstalling}
+              className="text-sky-400 hover:underline disabled:opacity-40 cursor-pointer"
+            >
+              {ytInstalling ? "..." : ytStatus?.found ? "Update" : "Install"}
+            </button>
+          </div>
           <input
             value={ytUrl}
             onChange={(e) => setYtUrl(e.target.value)}
             placeholder="https://www.youtube.com/watch?v=..."
             className="w-full bg-[#0c0f17] border border-[#242d45] rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
           />
+          {/* Format Mode Selector: Video+Audio / Video Only / MP3 Only */}
+          <div className="space-y-1">
+            <label className="text-[10px] text-slate-400">Format Unduhan</label>
+            <div className="grid grid-cols-3 gap-1">
+              {(
+                [
+                  { id: "both", label: "Video + Audio" },
+                  { id: "video", label: "Video Saja" },
+                  { id: "audio", label: "MP3 Saja" },
+                ] as const
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setYtMode(m.id)}
+                  className={`py-1.5 px-1 rounded-lg border text-[10px] font-medium transition cursor-pointer ${
+                    ytMode === m.id
+                      ? "bg-emerald-500/20 border-emerald-400 text-emerald-300"
+                      : "bg-[#0c0f17] border-[#242d45] text-slate-400 hover:text-white"
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="text-[10px] text-slate-400">Start (detik)</label>
+              <label className="text-[10px] text-slate-400">Start (detik, opsional)</label>
               <input
                 type="number"
                 min={0}
                 value={ytStart}
                 onChange={(e) => setYtStart(e.target.value)}
+                placeholder="0"
                 className="mt-1 w-full bg-[#0c0f17] border border-[#242d45] rounded px-2 py-1 text-xs text-white"
               />
             </div>
             <div>
-              <label className="text-[10px] text-slate-400">End (detik)</label>
+              <label className="text-[10px] text-slate-400">End (detik, kosong = penuh)</label>
               <input
                 type="number"
                 min={1}
                 value={ytEnd}
                 onChange={(e) => setYtEnd(e.target.value)}
+                placeholder="Penuh"
                 className="mt-1 w-full bg-[#0c0f17] border border-[#242d45] rounded px-2 py-1 text-xs text-white"
               />
             </div>
@@ -356,10 +458,16 @@ export const BrollTab: React.FC<BrollTabProps> = ({ onInsertBrollFile, onOpenSet
           <button
             onClick={handleDownloadYtdlp}
             disabled={loading || !ytUrl.trim()}
-            className="w-full py-2 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:opacity-40 text-slate-950 font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+            className="w-full py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
           >
             {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-            <span>Download & Insert to V2 B-Roll</span>
+            <span>
+              {ytMode === "audio"
+                ? "Download MP3 & Insert to A2"
+                : ytMode === "video"
+                ? "Download Video Saja & Insert to V2"
+                : "Download Video+Audio & Insert to V2"}
+            </span>
           </button>
         </div>
       )}

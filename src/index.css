@@ -32,6 +32,160 @@
 .checkerboard-bg {
   background-color: #090b10;
   background-image:
-    radial-gradient(circle at 20% 20%, rgba(56, 189, 248, 0.06), transparent 45%),
-    radial-gradient(circle at 80% 80%, rgba(139, 92, 246, 0.07), transparent 45%);
+    radial-gradient(circle at 20% 20%, rgba(16, 185, 129, 0.06), transparent 45%),
+    radial-gradient(circle at 80% 80%, rgba(56, 189, 248, 0.06), transparent 45%);
+}
+
+.playhead-needle {
+  background-color: #ffffff;
+}
+
+/* ============================================================================
+   Clean Light Studio Theme (.theme-light)
+   Strictly excludes `.keep-dark` and ALL its descendants (video stage & overlays)
+   ============================================================================ */
+.theme-light {
+  background-color: #f4f6f9 !important;
+  color: #0f172a !important;
+  border-color: #dbe2ec !important;
+}
+
+.theme-light .studio-panel {
+  background: #ffffff !important;
+  border-color: #e2e8f0 !important;
+}
+
+.theme-light .checkerboard-bg {
+  background-color: #eef2f7 !important;
+  background-image: radial-gradient(circle at 18% 20%, rgba(16, 185, 129, 0.07), transparent 45%) !important;
+}
+
+.theme-light .playhead-needle {
+  background-color: #d97706 !important;
+  box-shadow: 0 0 0 0.5px rgba(217, 119, 6, 0.45);
+}
+
+.theme-light header,
+.theme-light footer {
+  background-color: #ffffff !important;
+  border-color: #e2e8f0 !important;
+  color: #334155 !important;
+}
+
+.theme-light [class*="bg-[#0"]:not(.keep-dark):not(.keep-dark *) {
+  background-color: #f8fafc !important;
+}
+
+.theme-light [class*="bg-[#1"]:not(.keep-dark):not(.keep-dark *) {
+  background-color: #f1f5f9 !important;
+}
+
+.theme-light [class*="border-[#1"]:not(.keep-dark):not(.keep-dark *),
+.theme-light [class*="border-[#2"]:not(.keep-dark):not(.keep-dark *) {
+  border-color: #e2e8f0 !important;
+}
+
+.theme-light .text-white:not(.keep-dark):not(.keep-dark *):not(.keep-dark-btn):not(.keep-dark-btn *),
+.theme-light .text-slate-100:not(.keep-dark):not(.keep-dark *),
+.theme-light .text-slate-200:not(.keep-dark):not(.keep-dark *) {
+  color: #0f172a !important;
+}
+
+.theme-light .text-slate-300:not(.keep-dark):not(.keep-dark *) {
+  color: #334155 !important;
+}
+
+.theme-light .text-slate-400:not(.keep-dark):not(.keep-dark *) {
+  color: #475569 !important;
+}
+
+.theme-light .text-slate-500:not(.keep-dark):not(.keep-dark *) {
+  color: #64748b !important;
+}
+
+/* Crisp dark-tinted contrast for pastel accent text/buttons in Light Mode (outside video stage) */
+.theme-light .text-rose-200:not(.keep-dark):not(.keep-dark *),
+.theme-light .text-rose-300:not(.keep-dark):not(.keep-dark *),
+.theme-light .text-rose-400:not(.keep-dark):not(.keep-dark *) {
+  color: #be123c !important;
+}
+
+.theme-light .text-amber-200:not(.keep-dark):not(.keep-dark *),
+.theme-light .text-amber-300:not(.keep-dark):not(.keep-dark *),
+.theme-light .text-amber-400:not(.keep-dark):not(.keep-dark *) {
+  color: #b45309 !important;
+}
+
+.theme-light .text-sky-200:not(.keep-dark):not(.keep-dark *),
+.theme-light .text-sky-300:not(.keep-dark):not(.keep-dark *),
+.theme-light .text-sky-400:not(.keep-dark):not(.keep-dark *) {
+  color: #0369a1 !important;
+}
+
+.theme-light .text-emerald-200:not(.keep-dark):not(.keep-dark *),
+.theme-light .text-emerald-300:not(.keep-dark):not(.keep-dark *),
+.theme-light .text-emerald-400:not(.keep-dark):not(.keep-dark *) {
+  color: #047857 !important;
+}
+
+.theme-light .text-pink-200:not(.keep-dark):not(.keep-dark *),
+.theme-light .text-pink-300:not(.keep-dark):not(.keep-dark *),
+.theme-light .text-pink-400:not(.keep-dark):not(.keep-dark *) {
+  color: #be185d !important;
+}
+
+.theme-light .text-cyan-200:not(.keep-dark):not(.keep-dark *),
+.theme-light .text-cyan-300:not(.keep-dark):not(.keep-dark *),
+.theme-light .text-cyan-400:not(.keep-dark):not(.keep-dark *) {
+  color: #0e7490 !important;
+}
+
+.theme-light .text-violet-200:not(.keep-dark):not(.keep-dark *),
+.theme-light .text-violet-300:not(.keep-dark):not(.keep-dark *),
+.theme-light .text-violet-400:not(.keep-dark):not(.keep-dark *) {
+  color: #6d28d9 !important;
+}
+
+.theme-light .text-indigo-200:not(.keep-dark):not(.keep-dark *),
+.theme-light .text-indigo-300:not(.keep-dark):not(.keep-dark *) {
+  color: #4338ca !important;
+}
+
+.theme-light ::-webkit-scrollbar-track {
+  background: #f1f5f9;
+}
+
+.theme-light ::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+}
+
+.theme-light ::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+/* Background Animations (Drift / Aurora / Waves) */
+@keyframes bgDrift {
+  0% { transform: scale(1.08) translate(0%, 0%); }
+  50% { transform: scale(1.14) translate(-2.5%, 2%); }
+  100% { transform: scale(1.08) translate(0%, 0%); }
+}
+
+@keyframes bgAurora {
+  0% { filter: hue-rotate(0deg) saturate(1.1); transform: scale(1.06); }
+  50% { filter: hue-rotate(32deg) saturate(1.35); transform: scale(1.12); }
+  100% { filter: hue-rotate(0deg) saturate(1.1); transform: scale(1.06); }
+}
+
+@keyframes bgWaves {
+  0% { transform: scale(1.08) rotate(0deg) translateY(0%); }
+  50% { transform: scale(1.13) rotate(1.2deg) translateY(-2%); }
+  100% { transform: scale(1.08) rotate(0deg) translateY(0%); }
+}
+
+.bg-anim-drift { animation: bgDrift 12s ease-in-out infinite; }
+.bg-anim-aurora { animation: bgAurora 10s ease-in-out infinite; }
+.bg-anim-waves { animation: bgWaves 8s ease-in-out infinite; }
+
+.theme-light .keep-dark-btn {
+  color: #ffffff !important;
 }

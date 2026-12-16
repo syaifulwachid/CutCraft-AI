@@ -5,13 +5,16 @@ import {
   Download,
   FolderOpen,
   Info,
+  Keyboard,
   Minus,
+  Moon,
   Redo2,
   Save,
   Scissors,
   Settings,
   Sparkles,
   Square,
+  Sun,
   Undo2,
   X,
   Zap,
@@ -29,6 +32,7 @@ interface TopBarProps {
   onOpenModels: () => void;
   onOpenExport: () => void;
   onOpenAbout: () => void;
+  onOpenShortcuts: () => void;
   onSaveProject: () => void;
   onOpenProject: () => void;
 }
@@ -38,9 +42,12 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenModels,
   onOpenExport,
   onOpenAbout,
+  onOpenShortcuts,
   onSaveProject,
   onOpenProject,
 }) => {
+  const uiTheme = useEditorStore((s) => s.uiTheme);
+  const setUiTheme = useEditorStore((s) => s.setUiTheme);
   const projectName = useEditorStore((s) => s.project.name);
   const setProjectName = useEditorStore((s) => s.setProjectName);
   const canUndo = useEditorStore((s) => s.past.length > 0);
@@ -78,12 +85,12 @@ export const TopBar: React.FC<TopBarProps> = ({
           className="flex items-center gap-2 shrink-0 group cursor-pointer"
           title="About CutCraft AI — SWD Soft Developer"
         >
-          <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-sky-500 via-indigo-500 to-violet-600 flex items-center justify-center shadow-lg shadow-indigo-500/20">
+          <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center shadow-md shadow-emerald-500/20">
             <Scissors className="w-4 h-4 text-white" />
           </div>
           <div className="text-left leading-tight">
-            <div className="font-bold text-xs tracking-tight text-white group-hover:text-sky-300 transition">
-              CutCraft <span className="text-sky-400">AI</span>
+            <div className="font-bold text-xs tracking-tight text-white group-hover:text-emerald-400 transition">
+              CutCraft <span className="text-emerald-400">AI</span>
             </div>
             <div className="text-[9px] text-slate-500 font-medium">by SWD Soft Developer</div>
           </div>
@@ -190,6 +197,22 @@ export const TopBar: React.FC<TopBarProps> = ({
         </button>
 
         <button
+          onClick={() => setUiTheme(uiTheme === "light" ? "dark" : "light")}
+          className="p-1.5 rounded-lg bg-[#151a27] hover:bg-[#1d2436] border border-[#262f45] text-slate-300 hover:text-emerald-400 transition cursor-pointer"
+          title={uiTheme === "light" ? "Ganti ke Dark Theme" : "Ganti ke Light Theme"}
+        >
+          {uiTheme === "light" ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
+        </button>
+
+        <button
+          onClick={onOpenShortcuts}
+          className="p-1.5 rounded-lg bg-[#151a27] hover:bg-[#1d2436] border border-[#262f45] text-slate-300 hover:text-emerald-400 transition cursor-pointer"
+          title="Keyboard Shortcuts (?)"
+        >
+          <Keyboard className="w-3.5 h-3.5" />
+        </button>
+
+        <button
           onClick={onOpenAbout}
           className="p-1.5 rounded-lg bg-[#151a27] hover:bg-[#1d2436] border border-[#262f45] text-slate-300 hover:text-sky-300 transition cursor-pointer"
           title="About Developer — Syaiful Wachid (SWD Soft Developer)"
@@ -199,7 +222,8 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         <button
           onClick={onOpenExport}
-          className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 text-xs font-semibold text-white shadow-md shadow-sky-500/20 transition cursor-pointer"
+          className="keep-dark-btn flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-xs font-semibold text-white shadow-md shadow-emerald-500/20 transition cursor-pointer"
+          title="Export Video (Ctrl+E)"
         >
           <Download className="w-3.5 h-3.5" />
           <span>Export</span>

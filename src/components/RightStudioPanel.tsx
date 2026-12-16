@@ -6,11 +6,13 @@ import {
   Film,
   Layers,
   Loader2,
+  MousePointer2,
   Music,
   Palette,
   Plus,
   Scissors,
   Send,
+  Share2,
   Sliders,
   Sparkles,
   Trash2,
@@ -24,6 +26,8 @@ import { type OverlayStyle, formatTimecode } from "../types";
 import { BrollTab } from "./BrollTab";
 import { StyleClonerTab } from "./StyleClonerTab";
 import { AudioFxTab } from "./AudioFxTab";
+import { CursorTab } from "./CursorTab";
+import { PublishTab } from "./PublishTab";
 
 interface RightStudioPanelProps {
   onSendAiMessage: (message: string) => Promise<void>;
@@ -81,7 +85,7 @@ export const RightStudioPanel: React.FC<RightStudioPanelProps> = ({
   const duplicateClip = useEditorStore((s) => s.duplicateClip);
   const deleteClip = useEditorStore((s) => s.deleteClip);
   const roughCutPreview = useEditorStore((s) => s.roughCutPreview);
-  const applyRoughCutSegments = useEditorStore((s) => s.applyRoughCutSegments);
+  const applyRoughCutAsRegions = useEditorStore((s) => s.applyRoughCutAsRegions);
   const setRoughCutPreview = useEditorStore((s) => s.setRoughCutPreview);
   const acceptStoryboardCard = useEditorStore((s) => s.acceptStoryboardCard);
   const rejectStoryboardCard = useEditorStore((s) => s.rejectStoryboardCard);
@@ -124,8 +128,8 @@ export const RightStudioPanel: React.FC<RightStudioPanelProps> = ({
 
   return (
     <aside className="w-72 xl:w-96 studio-panel border-l flex flex-col shrink-0 overflow-hidden">
-      {/* 7-Tab Studio Navigation */}
-      <div className="h-10 border-b border-[#1d2333] bg-[#0c0f17] grid grid-cols-7 text-[9px]">
+      {/* 9-Tab Studio Navigation */}
+      <div className="h-10 border-b border-[#1d2333] bg-[#0c0f17] grid grid-cols-9 text-[9px]">
         {[
           { id: "ai", label: "AI", icon: Sparkles },
           { id: "rough-cut", label: "Cut", icon: Scissors },
@@ -133,6 +137,8 @@ export const RightStudioPanel: React.FC<RightStudioPanelProps> = ({
           { id: "style", label: "Style", icon: Palette },
           { id: "broll", label: "B-Roll", icon: Film },
           { id: "audio", label: "FX/Aud", icon: Music },
+          { id: "cursor", label: "Cursor", icon: MousePointer2 },
+          { id: "publish", label: "Pub", icon: Share2 },
           { id: "inspector", label: "Edit", icon: Sliders },
         ].map((tab) => {
           const Icon = tab.icon;
@@ -387,7 +393,7 @@ export const RightStudioPanel: React.FC<RightStudioPanelProps> = ({
 
                   <button
                     onClick={() => {
-                      applyRoughCutSegments(primaryVideoClip.id, roughCutPreview.keptSegments);
+                      applyRoughCutAsRegions(primaryVideoClip.id, roughCutPreview.silences);
                       setRoughCutPreview(null);
                     }}
                     className="w-full py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
@@ -551,7 +557,11 @@ export const RightStudioPanel: React.FC<RightStudioPanelProps> = ({
 
       {/* TAB 5: SMART B-ROLL MANAGER */}
       {rightTab === "broll" && (
-        <BrollTab onInsertBrollFile={onInsertBrollFile} onOpenSettings={onOpenSettings} />
+        <BrollTab
+          onInsertBrollFile={onInsertBrollFile}
+          onInsertAudioFile={onInsertAudioFile}
+          onOpenSettings={onOpenSettings}
+        />
       )}
 
       {/* TAB 6: LOCAL AUDIO (SFX/BGM) & ONNX VISION SIDECAR */}
@@ -563,7 +573,13 @@ export const RightStudioPanel: React.FC<RightStudioPanelProps> = ({
         />
       )}
 
-      {/* TAB 6: CLIP INSPECTOR + AUTO-ZOOM KEYFRAMES */}
+      {/* TAB 7: ANIMATED CURSOR SETTINGS */}
+      {rightTab === "cursor" && <CursorTab />}
+
+      {/* TAB 8: YOUTUBE & LINKEDIN PUBLISH STUDIO */}
+      {rightTab === "publish" && <PublishTab />}
+
+      {/* TAB 9: CLIP INSPECTOR + AUTO-ZOOM KEYFRAMES */}
       {rightTab === "inspector" && (
         <div className="flex-1 overflow-y-auto p-3.5 space-y-4">
           {!selectedClip ? (
@@ -949,18 +965,23 @@ export const RightStudioPanel: React.FC<RightStudioPanelProps> = ({
                     </div>
                     <input
                       type="range"
-                      min={0.5}
-                      max={2.0}
+                      min={0.25}
+                      max={4}
                       step={0.05}
                       value={selectedClip.speed}
+                      onPointerDown={() => useEditorStore.getState().snapshot()}
                       onChange={(e) =>
                         updateClip(selectedClip.id, { speed: Number(e.target.value) })
                       }
                       className="w-full accent-sky-500"
                     />
+                    <p className="text-[10px] text-slate-500 mt-1">
+                      Speed per klip. Untuk memperlambat/mempercepat <em>sebagian</em> klip secara non-destruktif, gunakan
+                      tombol <strong>Speed</strong> di toolbar Timeline (region).
+                    </p>
                   </div>
 
-                  {/* Smart Auto-Zoom Keyframes (OpenScreen-style) */}
+                  {/* Smart Auto-Zoom Keyframes */}
                   <div className="pt-2 border-t border-[#1e2436] space-y-2">
                     <div className="flex items-center justify-between">
                       <span className="text-[10px] uppercase text-slate-400 font-semibold flex items-center gap-1">

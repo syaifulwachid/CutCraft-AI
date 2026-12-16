@@ -1,7 +1,12 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
+import { RecorderHudWindow } from "./components/RecorderHudWindow";
 import "./index.css";
+
+const isRecorderHud =
+  typeof window !== "undefined" &&
+  new URLSearchParams(window.location.search).get("mode") === "recorder";
 
 class ErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -33,8 +38,6 @@ class ErrorBoundary extends React.Component<
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <ErrorBoundary>
-      <App />
-    </ErrorBoundary>
+    <ErrorBoundary>{isRecorderHud ? <RecorderHudWindow /> : <App />}</ErrorBoundary>
   </React.StrictMode>
 );

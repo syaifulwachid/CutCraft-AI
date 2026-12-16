@@ -30,14 +30,57 @@ export interface CursorRecordingResult {
   totalClicks: number;
 }
 
+export type CursorStyle =
+  | "macos"
+  | "windows"
+  | "win11-light"
+  | "win11-dark"
+  | "glass-lens"
+  | "pixel-candy"
+  | "pop-coral"
+  | "prism-glow"
+  | "star-sprout"
+  | "studio-ink"
+  | "pointer"
+  | "ring"
+  | "dot"
+  | "crosshair"
+  | "spotlight";
+
 export interface CursorConfig {
   enabled: boolean;
-  style: "macos" | "pointer" | "ring" | "spotlight";
-  scale: number;
-  smoothness: number;
+  style: CursorStyle;
+  scale: number; // 0.5..3
+  smoothness: number; // 0..1
   clickRipple: boolean;
   rippleColor: string;
   followCursorOnZoom: boolean;
+  opacity: number; // 0.2..1
+  color: string; // fill color of the pointer body
+  outlineColor: string;
+  shadow: boolean;
+  clickBounce: number; // 0..0.5 (how much the pointer squeezes on click)
+  rippleSize: number; // px, 20..120
+  rippleDuration: number; // sec, 0.2..1.2
+  motionBlur: number; // 0..1
+  hideWhenIdle: boolean;
+  idleTimeoutSec: number; // 0.5..8
+  spotlightRadius: number; // px, 40..260
+  spotlightDim: number; // 0..0.9
+  zoomFollowStrength: number; // 0..1 how strongly zoom camera follows the cursor
+}
+
+export interface CutRegion {
+  id: string;
+  start: number; // timeline seconds
+  end: number;
+}
+
+export interface SpeedRegion {
+  id: string;
+  start: number; // timeline seconds
+  end: number;
+  speed: number; // 0.25 .. 16
 }
 
 export interface MediaAsset {
@@ -62,11 +105,23 @@ export interface ZoomKeyframe {
   y: number; // 0.0 - 1.0
 }
 
+export type DeviceFrameStyle = "none" | "window" | "laptop" | "phone" | "monitor";
+export type AspectPreset = "auto" | "16:9" | "9:16" | "1:1" | "4:3" | "4:5" | "16:10" | "10:16";
+export type BgMode = "image" | "gradient" | "color";
+export type BgAnimation = "none" | "drift" | "aurora" | "waves";
+
 export interface CanvasFrame {
   wallpaper: "none" | "midnight" | "aurora" | "sunset" | "emerald" | "obsidian" | "slate";
   padding: number; // 0..0.14
   borderRadius: number; // 0..28
   shadow: boolean;
+  deviceStyle?: DeviceFrameStyle;
+  deviceTheme?: "light" | "dark";
+  aspectPreset?: AspectPreset;
+  bgMode?: BgMode;
+  bgImage?: string;
+  bgColor?: string;
+  bgAnimation?: BgAnimation;
 }
 
 export type OverlayStyle =
@@ -107,6 +162,7 @@ export interface Clip {
   overlayRotation?: number | null;
   overlayColor?: string | null;
   overlayFontSize?: number | null;
+  renderedOverlayPath?: string | null;
   zoomScale?: number | null;
   zoomX?: number | null;
   zoomY?: number | null;
@@ -156,6 +212,8 @@ export interface Project {
   styleGuide: StyleGuide;
   canvasFrame: CanvasFrame;
   cursorConfig: CursorConfig;
+  cutRegions: CutRegion[];
+  speedRegions: SpeedRegion[];
 }
 
 export interface MediaProbeResult {
@@ -303,6 +361,7 @@ export interface AiSettings {
   geminiModel: string;
   pexelsApiKey: string;
   pixabayApiKey: string;
+  storageDir?: string;
 }
 
 export interface OllamaStatus {
