@@ -3,6 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type {
   AiChatResponse,
+  AiConnectionTestResult,
   AiSettings,
   AudioFeedbackMemory,
   CursorRecordingResult,
@@ -315,6 +316,13 @@ export async function checkOllama(url: string): Promise<OllamaStatus> {
     return { reachable: false, models: [], error: "Run inside Tauri desktop app" };
   }
   return invoke<OllamaStatus>("check_ollama", { url });
+}
+
+export async function testAiConnection(settings: AiSettings): Promise<AiConnectionTestResult> {
+  if (!isTauriRuntime()) {
+    return { ok: false, provider: settings.provider, latencyMs: 0, message: "Run inside Tauri desktop app", models: [] };
+  }
+  return invoke<AiConnectionTestResult>("test_ai_connection", { settings });
 }
 
 export async function runAiChat(

@@ -1,7 +1,7 @@
 import React, { useState } from "react";
-import { CheckCircle2, Cloud, Cpu, FolderOpen, HardDrive, Loader2, RefreshCw, RotateCcw, X, XCircle } from "lucide-react";
-import type { AiProvider, AiSettings, OllamaStatus } from "../types";
-import { checkOllama, pickFolder, saveAiSettings } from "../lib/tauriBridge";
+import { CheckCircle2, Cloud, Cpu, FolderOpen, HardDrive, Loader2, RefreshCw, RotateCcw, Server, ShieldCheck, X, XCircle } from "lucide-react";
+import type { AiConnectionTestResult, AiProvider, AiSettings, OllamaStatus } from "../types";
+import { checkOllama, pickFolder, saveAiSettings, testAiConnection } from "../lib/tauriBridge";
 
 interface SettingsModalProps {
   settings: AiSettings;
@@ -34,13 +34,39 @@ const PROVIDERS: { id: AiProvider; title: string; badge: string; desc: string }[
     badge: "Cloud BYOK",
     desc: "Tool-calling JSON stabil dengan GPT-4o / GPT-4o-mini.",
   },
+  {
+    id: "custom",
+    title: "Custom OpenAI-Compatible",
+    badge: "OpenRouter • Groq • LM Studio",
+    desc: "Endpoint OpenAI-compatible kustom (lokal maupun cloud).",
+  },
 ];
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onSave, onClose }) => {
-  const [draft, setDraft] = useState<AiSettings>(settings);
+  const [draft, setDraft] = useState<AiSettings>({
+    aiEnabled: true,
+    requestTimeoutSec: 90,
+    customBaseUrl: "",
+    customApiKey: "",
+    customModel: "",
+    ...settings,
+  });
   const [ollamaStatus, setOllamaStatus] = useState<OllamaStatus | null>(null);
+  const [connResult, setConnResult] = useState<AiConnectionTestResult | null>(null);
   const [checking, setChecking] = useState(false);
+  const [testingConn, setTestingConn] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  const handleTestConnection = async () => {
+    setTestingConn(true);
+    setConnResult(null);
+    try {
+      const res = await testAiConnection(draft);
+      setConnResult(res);
+    } finally {
+      setTestingConn(false);
+    }
+  };
 
   const handleCheckOllama = async () => {
     setChecking(true);
@@ -85,6 +111,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onSave, 
         </div>
 
         <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto">
+          {/* Local-First AI Enable/Disable + DPAPI Security Badge */}
+          <div className="p-3 rounded-xl bg-[#0d1019] border border-[#21293d] flex items-center justify-between gap-3 text-xs">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={draft.aiEnabled !== false}
+                onChange={(e) => setDraft({ ...draft, aiEnabled: e.target.checked })}
+                className="accent-emerald-500"
+              />
+              <div>
+                <div className="font-semibold text-white">Aktifkan AI Assistant</div>
+                <div className="text-[10px] text-slate-400">
+                  Bila mati, semua editing lokal (Timeline, Rough Cut, Export) tetap berjalan 100% offline.
+                </div>
+              </div>
+            </label>
+            <span
+              className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-[10px] text-emerald-300 font-medium"
+              title="Semua API key dienkripsi per-user menggunakan Windows DPAPI saat disimpan"
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>DPAPI Encrypted</span>
+            </span>
+          </div>
+
           {/* Provider Selector Cards */}
           <div className="grid grid-cols-2 gap-2.5">
             {PROVIDERS.map((p) => {
@@ -262,6 +313,85 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onSave, 
               </div>
             </div>
           )}
+
+          {draft.provider === "custom" && (
+            <div className="p-4 rounded-xl bg-[#0d1019] border border-[#21293d] space-y-3 text-xs">
+              <div className="flex items-center gap-1.5 font-semibold text-slate-200">
+                <Server className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Custom OpenAI-Compatible Endpoint</span>
+              </div>
+              <div>
+                <label className="text-[10px] text-slate-400">Base URL (contoh: https://openrouter.ai/api/v1 atau http://localhost:1234/v1)</label>
+                <input
+                  value={draft.customBaseUrl ?? ""}
+                  onChange={(e) => setDraft({ ...draft, customBaseUrl: e.target.value })}
+                  placeholder="https://api.groq.com/openai/v1"
+                  className="mt-1 w-full bg-[#151a28] border border-[#252e45] rounded-lg px-3 py-1.5 text-xs text-white outline-none"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="text-[10px] text-slate-400">API Key (opsional untuk lokal)</label>
+                  <input
+                    type="password"
+                    value={draft.customApiKey ?? ""}
+                    onChange={(e) => setDraft({ ...draft, customApiKey: e.target.value })}
+                    placeholder="sk-... / gsk_..."
+                    className="mt-1 w-full bg-[#151a28] border border-[#252e45] rounded-lg px-3 py-1.5 text-xs text-white outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] text-slate-400">Model Name</label>
+                  <input
+                    value={draft.customModel ?? ""}
+                    onChange={(e) => setDraft({ ...draft, customModel: e.target.value })}
+                    placeholder="llama-3.3-70b-versatile"
+                    className="mt-1 w-full bg-[#151a28] border border-[#252e45] rounded-lg px-3 py-1.5 text-xs text-white outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Connection Test & Request Timeout */}
+          <div className="p-3.5 rounded-xl bg-[#0d1019] border border-[#21293d] space-y-2 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] text-slate-300">Timeout (detik):</span>
+                <input
+                  type="number"
+                  min={10}
+                  max={300}
+                  value={draft.requestTimeoutSec ?? 90}
+                  onChange={(e) => setDraft({ ...draft, requestTimeoutSec: Number(e.target.value) || 90 })}
+                  className="w-16 bg-[#151a28] border border-[#252e45] rounded px-2 py-1 text-xs text-white font-mono"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={handleTestConnection}
+                disabled={testingConn}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-300 text-[11px] font-medium cursor-pointer disabled:opacity-40"
+              >
+                {testingConn ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                <span>Test Koneksi AI</span>
+              </button>
+            </div>
+            {connResult && (
+              <div
+                className={`p-2 rounded-lg border text-[11px] flex items-center gap-1.5 ${
+                  connResult.ok
+                    ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
+                    : "bg-rose-500/10 border-rose-500/30 text-rose-300"
+                }`}
+              >
+                {connResult.ok ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> : <XCircle className="w-3.5 h-3.5 shrink-0" />}
+                <span>
+                  {connResult.message} ({connResult.latencyMs}ms)
+                </span>
+              </div>
+            )}
+          </div>
 
           {/* Custom Media Storage Folder (Save Drive C Space) */}
           <div className="p-4 rounded-xl bg-[#0d1019] border border-[#21293d] space-y-2.5 text-xs">

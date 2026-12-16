@@ -7,9 +7,10 @@ mod media;
 mod project;
 mod publish;
 mod recorder;
+mod secret_store;
 mod studio;
 
-use ai::{AiChatResponse, AiSettings, ChatMessage, OllamaStatus};
+use ai::{AiChatResponse, AiConnectionTestResult, AiSettings, ChatMessage, OllamaStatus};
 use ai_worker::{AudioFeedbackMemory, SidecarEnvironmentStatus, VisionProcessResult};
 use cursor_tracker::{CursorRecordingResult, CursorTrackerState};
 use media::{ExportOptions, ExportResult, MediaProbeResult, RoughCutPreview, SystemCapabilities};
@@ -315,6 +316,11 @@ async fn check_ollama(url: String) -> OllamaStatus {
 }
 
 #[tauri::command]
+async fn test_ai_connection(settings: AiSettings) -> AiConnectionTestResult {
+    ai::test_ai_connection(&settings).await
+}
+
+#[tauri::command]
 async fn ai_chat(
     settings: AiSettings,
     project: Project,
@@ -539,6 +545,7 @@ pub fn run() {
             load_ai_settings,
             save_ai_settings,
             check_ollama,
+            test_ai_connection,
             ai_chat,
             save_project_file,
             load_project_file,

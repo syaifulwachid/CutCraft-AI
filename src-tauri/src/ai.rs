@@ -1,12 +1,23 @@
 use crate::project::Project;
+use crate::secret_store::{protect_secret, unprotect_secret};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
+use std::time::Instant;
+
+fn d_true() -> bool {
+    true
+}
+fn d_timeout() -> u64 {
+    90
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiSettings {
-    pub provider: String, // "ollama" | "openai" | "anthropic" | "gemini"
+    #[serde(default = "d_true")]
+    pub ai_enabled: bool,
+    pub provider: String, // "ollama" | "openai" | "anthropic" | "gemini" | "custom"
     pub ollama_url: String,
     pub ollama_model: String,
     pub openai_api_key: String,
@@ -15,6 +26,14 @@ pub struct AiSettings {
     pub anthropic_model: String,
     pub gemini_api_key: String,
     pub gemini_model: String,
+    #[serde(default)]
+    pub custom_base_url: String,
+    #[serde(default)]
+    pub custom_api_key: String,
+    #[serde(default)]
+    pub custom_model: String,
+    #[serde(default = "d_timeout")]
+    pub request_timeout_sec: u64,
     #[serde(default)]
     pub pexels_api_key: String,
     #[serde(default)]
@@ -26,6 +45,7 @@ pub struct AiSettings {
 impl Default for AiSettings {
     fn default() -> Self {
         Self {
+            ai_enabled: true,
             provider: "ollama".to_string(),
             ollama_url: "http://localhost:11434".to_string(),
             ollama_model: "qwen2.5:7b".to_string(),
@@ -35,11 +55,25 @@ impl Default for AiSettings {
             anthropic_model: "claude-sonnet-4-20250514".to_string(),
             gemini_api_key: String::new(),
             gemini_model: "gemini-2.5-flash".to_string(),
+            custom_base_url: String::new(),
+            custom_api_key: String::new(),
+            custom_model: String::new(),
+            request_timeout_sec: 90,
             pexels_api_key: String::new(),
             pixabay_api_key: String::new(),
             storage_dir: String::new(),
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiConnectionTestResult {
+    pub ok: bool,
+    pub provider: String,
+    pub latency_ms: u64,
+    pub message: String,
+    pub models: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -91,7 +125,17 @@ fn settings_path() -> PathBuf {
 pub fn load_settings() -> AiSettings {
     let path = settings_path();
     if let Ok(content) = fs::read_to_string(path) {
-        if let Ok(parsed) = serde_json::from_str::<AiSettings>(&content) {
+        if let Ok(mut parsed) = serde_json::from_str::<AiSettings>(&content) {
+            // Transparently decrypt DPAPI-protected keys (legacy plaintext keys pass through safely)
+            parsed.openai_api_key = unprotect_secret(&parsed.openai_api_key);
+            parsed.anthropic_api_key = unprotect_secret(&parsed.anthropic_api_key);
+            parsed.gemini_api_key = unprotect_secret(&parsed.gemini_api_key);
+            parsed.custom_api_key = unprotect_secret(&parsed.custom_api_key);
+            parsed.pexels_api_key = unprotect_secret(&parsed.pexels_api_key);
+            parsed.pixabay_api_key = unprotect_secret(&parsed.pixabay_api_key);
+            if parsed.request_timeout_sec == 0 {
+                parsed.request_timeout_sec = 90;
+            }
             return parsed;
         }
     }
@@ -100,8 +144,221 @@ pub fn load_settings() -> AiSettings {
 
 pub fn save_settings(settings: &AiSettings) -> Result<(), String> {
     let path = settings_path();
-    let json = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
+    let mut secured = settings.clone();
+    // Encrypt all API keys at rest via Windows DPAPI before writing to disk
+    secured.openai_api_key = protect_secret(&secured.openai_api_key);
+    secured.anthropic_api_key = protect_secret(&secured.anthropic_api_key);
+    secured.gemini_api_key = protect_secret(&secured.gemini_api_key);
+    secured.custom_api_key = protect_secret(&secured.custom_api_key);
+    secured.pexels_api_key = protect_secret(&secured.pexels_api_key);
+    secured.pixabay_api_key = protect_secret(&secured.pixabay_api_key);
+    secured.request_timeout_sec = secured.request_timeout_sec.clamp(10, 300);
+    let json = serde_json::to_string_pretty(&secured).map_err(|e| e.to_string())?;
     fs::write(path, json).map_err(|e| e.to_string())
+}
+
+pub async fn test_ai_connection(settings: &AiSettings) -> AiConnectionTestResult {
+    let start = Instant::now();
+    if !settings.ai_enabled {
+        return AiConnectionTestResult {
+            ok: true,
+            provider: "disabled".to_string(),
+            latency_ms: 0,
+            message: "AI dinonaktifkan (Mode 100% Local-First aktif).".to_string(),
+            models: vec![],
+        };
+    }
+
+    let client = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            return AiConnectionTestResult {
+                ok: false,
+                provider: settings.provider.clone(),
+                latency_ms: start.elapsed().as_millis() as u64,
+                message: e.to_string(),
+                models: vec![],
+            };
+        }
+    };
+
+    match settings.provider.as_str() {
+        "ollama" => {
+            let st = check_ollama_status(&settings.ollama_url).await;
+            AiConnectionTestResult {
+                ok: st.reachable,
+                provider: "ollama".to_string(),
+                latency_ms: start.elapsed().as_millis() as u64,
+                message: if st.reachable {
+                    format!("Ollama aktif ({} model ditemukan).", st.models.len())
+                } else {
+                    st.error.unwrap_or_else(|| "Ollama tidak terjangkau.".to_string())
+                },
+                models: st.models,
+            }
+        }
+        "openai" | "custom" => {
+            let is_custom = settings.provider == "custom";
+            let base = if is_custom {
+                settings.custom_base_url.trim().trim_end_matches('/')
+            } else {
+                "https://api.openai.com/v1"
+            };
+            let key = if is_custom {
+                settings.custom_api_key.trim()
+            } else {
+                settings.openai_api_key.trim()
+            };
+            if base.is_empty() {
+                return AiConnectionTestResult {
+                    ok: false,
+                    provider: settings.provider.clone(),
+                    latency_ms: 0,
+                    message: "Base URL Custom OpenAI-Compatible belum diisi.".to_string(),
+                    models: vec![],
+                };
+            }
+            if !is_custom && key.is_empty() {
+                return AiConnectionTestResult {
+                    ok: false,
+                    provider: "openai".to_string(),
+                    latency_ms: 0,
+                    message: "OpenAI API key belum diisi.".to_string(),
+                    models: vec![],
+                };
+            }
+            let url = format!("{}/models", base);
+            let mut req = client.get(&url);
+            if !key.is_empty() {
+                req = req.bearer_auth(key);
+            }
+            match req.send().await {
+                Ok(resp) if resp.status().is_success() => {
+                    let models: Vec<String> = resp
+                        .json::<serde_json::Value>()
+                        .await
+                        .ok()
+                        .and_then(|v| v["data"].as_array().cloned())
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|m| m["id"].as_str().map(|s| s.to_string()))
+                                .take(25)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    AiConnectionTestResult {
+                        ok: true,
+                        provider: settings.provider.clone(),
+                        latency_ms: start.elapsed().as_millis() as u64,
+                        message: format!("Koneksi berhasil ({} model terdeteksi).", models.len()),
+                        models,
+                    }
+                }
+                Ok(resp) => AiConnectionTestResult {
+                    ok: false,
+                    provider: settings.provider.clone(),
+                    latency_ms: start.elapsed().as_millis() as u64,
+                    message: format!("Endpoint merespons HTTP {}. Periksa URL / API key.", resp.status()),
+                    models: vec![],
+                },
+                Err(e) => AiConnectionTestResult {
+                    ok: false,
+                    provider: settings.provider.clone(),
+                    latency_ms: start.elapsed().as_millis() as u64,
+                    message: format!("Gagal terhubung: {}", e),
+                    models: vec![],
+                },
+            }
+        }
+        "gemini" => {
+            if settings.gemini_api_key.trim().is_empty() {
+                return AiConnectionTestResult {
+                    ok: false,
+                    provider: "gemini".to_string(),
+                    latency_ms: 0,
+                    message: "Gemini API key belum diisi.".to_string(),
+                    models: vec![],
+                };
+            }
+            let url = format!(
+                "https://generativelanguage.googleapis.com/v1beta/models?key={}",
+                settings.gemini_api_key.trim()
+            );
+            match client.get(&url).send().await {
+                Ok(resp) if resp.status().is_success() => AiConnectionTestResult {
+                    ok: true,
+                    provider: "gemini".to_string(),
+                    latency_ms: start.elapsed().as_millis() as u64,
+                    message: "Koneksi Google Gemini API valid.".to_string(),
+                    models: vec![],
+                },
+                Ok(resp) => AiConnectionTestResult {
+                    ok: false,
+                    provider: "gemini".to_string(),
+                    latency_ms: start.elapsed().as_millis() as u64,
+                    message: format!("Gemini API HTTP {}. Periksa API key Anda.", resp.status()),
+                    models: vec![],
+                },
+                Err(e) => AiConnectionTestResult {
+                    ok: false,
+                    provider: "gemini".to_string(),
+                    latency_ms: start.elapsed().as_millis() as u64,
+                    message: format!("Gagal terhubung ke Gemini: {}", e),
+                    models: vec![],
+                },
+            }
+        }
+        "anthropic" => {
+            if settings.anthropic_api_key.trim().is_empty() {
+                return AiConnectionTestResult {
+                    ok: false,
+                    provider: "anthropic".to_string(),
+                    latency_ms: 0,
+                    message: "Anthropic API key belum diisi.".to_string(),
+                    models: vec![],
+                };
+            }
+            match client
+                .get("https://api.anthropic.com/v1/models")
+                .header("x-api-key", settings.anthropic_api_key.trim())
+                .header("anthropic-version", "2023-06-01")
+                .send()
+                .await
+            {
+                Ok(resp) if resp.status().is_success() => AiConnectionTestResult {
+                    ok: true,
+                    provider: "anthropic".to_string(),
+                    latency_ms: start.elapsed().as_millis() as u64,
+                    message: "Koneksi Anthropic Claude API valid.".to_string(),
+                    models: vec![],
+                },
+                Ok(resp) => AiConnectionTestResult {
+                    ok: false,
+                    provider: "anthropic".to_string(),
+                    latency_ms: start.elapsed().as_millis() as u64,
+                    message: format!("Anthropic API HTTP {}. Periksa API key Anda.", resp.status()),
+                    models: vec![],
+                },
+                Err(e) => AiConnectionTestResult {
+                    ok: false,
+                    provider: "anthropic".to_string(),
+                    latency_ms: start.elapsed().as_millis() as u64,
+                    message: format!("Gagal terhubung ke Anthropic: {}", e),
+                    models: vec![],
+                },
+            }
+        }
+        other => AiConnectionTestResult {
+            ok: false,
+            provider: other.to_string(),
+            latency_ms: 0,
+            message: format!("Provider tidak dikenal: {}", other),
+            models: vec![],
+        },
+    }
 }
 
 pub async fn check_ollama_status(base_url: &str) -> OllamaStatus {
@@ -224,11 +481,16 @@ pub async fn run_ai_chat(
     history: &[ChatMessage],
     user_message: &str,
 ) -> Result<AiChatResponse, String> {
+    if !settings.ai_enabled {
+        return Err("AI Assistant sedang dinonaktifkan di Settings (Mode Local-First). Semua fitur editing lokal tetap berjalan normal.".to_string());
+    }
+
     let timeline_ctx = project.compact_ai_summary(playhead);
     let full_system = format!("{}\n\nCURRENT TIMELINE:\n{}", SYSTEM_PROMPT, timeline_ctx);
 
+    let timeout_sec = settings.request_timeout_sec.clamp(10, 300);
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(90))
+        .timeout(std::time::Duration::from_secs(timeout_sec))
         .build()
         .map_err(|e| e.to_string())?;
 
@@ -287,10 +549,31 @@ pub async fn run_ai_chat(
             })
         }
 
-        "openai" => {
-            if settings.openai_api_key.trim().is_empty() {
+        "openai" | "custom" => {
+            let is_custom = settings.provider == "custom";
+            let base_url = if is_custom {
+                settings.custom_base_url.trim().trim_end_matches('/')
+            } else {
+                "https://api.openai.com/v1"
+            };
+            let api_key = if is_custom {
+                settings.custom_api_key.trim()
+            } else {
+                settings.openai_api_key.trim()
+            };
+            let model_name = if is_custom {
+                settings.custom_model.trim()
+            } else {
+                settings.openai_model.trim()
+            };
+
+            if is_custom && (base_url.is_empty() || model_name.is_empty()) {
+                return Err("Custom OpenAI-Compatible Base URL dan Model Name harus diisi di Settings.".to_string());
+            }
+            if !is_custom && api_key.is_empty() {
                 return Err("OpenAI API key belum diisi. Buka Settings AI untuk memasukkan key.".to_string());
             }
+
             let mut msgs = vec![serde_json::json!({ "role": "system", "content": full_system })];
             for m in recent_history {
                 msgs.push(serde_json::json!({ "role": m.role, "content": m.content }));
@@ -298,24 +581,26 @@ pub async fn run_ai_chat(
             msgs.push(serde_json::json!({ "role": "user", "content": user_message }));
 
             let body = serde_json::json!({
-                "model": settings.openai_model,
+                "model": model_name,
                 "messages": msgs,
                 "response_format": { "type": "json_object" },
                 "temperature": 0.2
             });
 
-            let resp = client
-                .post("https://api.openai.com/v1/chat/completions")
-                .bearer_auth(settings.openai_api_key.trim())
-                .json(&body)
+            let endpoint = format!("{}/chat/completions", base_url);
+            let mut req = client.post(&endpoint).json(&body);
+            if !api_key.is_empty() {
+                req = req.bearer_auth(api_key);
+            }
+            let resp = req
                 .send()
                 .await
-                .map_err(|e| format!("OpenAI request error: {}", e))?;
+                .map_err(|e| format!("{} request error: {}", settings.provider, e))?;
 
             if !resp.status().is_success() {
                 let status = resp.status();
                 let txt = resp.text().await.unwrap_or_default();
-                return Err(format!("OpenAI error ({}): {}", status, txt));
+                return Err(format!("{} error ({}): {}", settings.provider, status, txt));
             }
 
             let val: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
@@ -328,8 +613,8 @@ pub async fn run_ai_chat(
                 usage: TokenUsage {
                     prompt_tokens: val["usage"]["prompt_tokens"].as_u64().unwrap_or(0),
                     completion_tokens: val["usage"]["completion_tokens"].as_u64().unwrap_or(0),
-                    provider: "openai".to_string(),
-                    model: settings.openai_model.clone(),
+                    provider: settings.provider.clone(),
+                    model: model_name.to_string(),
                 },
             })
         }

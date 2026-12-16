@@ -371,9 +371,10 @@ export interface ExportResult {
   qc?: ExportQcReport;
 }
 
-export type AiProvider = "ollama" | "anthropic" | "gemini" | "openai";
+export type AiProvider = "ollama" | "anthropic" | "gemini" | "openai" | "custom";
 
 export interface AiSettings {
+  aiEnabled?: boolean;
   provider: AiProvider;
   ollamaUrl: string;
   ollamaModel: string;
@@ -383,9 +384,21 @@ export interface AiSettings {
   anthropicModel: string;
   geminiApiKey: string;
   geminiModel: string;
+  customBaseUrl?: string;
+  customApiKey?: string;
+  customModel?: string;
+  requestTimeoutSec?: number;
   pexelsApiKey: string;
   pixabayApiKey: string;
   storageDir?: string;
+}
+
+export interface AiConnectionTestResult {
+  ok: boolean;
+  provider: string;
+  latencyMs: number;
+  message: string;
+  models: string[];
 }
 
 export interface OllamaStatus {
