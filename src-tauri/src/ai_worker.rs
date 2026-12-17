@@ -117,13 +117,26 @@ pub fn resolve_sidecar_script() -> Option<PathBuf> {
     None
 }
 
+/// Prefer ONNX-compatible Python (3.12 / 3.11 / 3.13 / 3.10) before falling back to PATH `python` (which may be 3.15+)
+pub fn resolve_python_exe() -> String {
+    if let Some(local_app) = dirs::data_local_dir() {
+        for ver in ["Python312", "Python311", "Python313", "Python310"] {
+            let candidate = local_app.join("Programs").join("Python").join(ver).join("python.exe");
+            if candidate.exists() {
+                return candidate.to_string_lossy().to_string();
+            }
+        }
+    }
+    "python".to_string()
+}
+
 pub fn inspect_sidecar_environment() -> SidecarEnvironmentStatus {
     let mdir = models_dir();
     let rvm_path = mdir.join("rvm_mobilenetv3_fp32.onnx");
     let mmaudio_dir = mdir.join("MMAudio");
     let acestep_dir = mdir.join("ACE-Step-1.5");
 
-    let mut py_cmd = Command::new("python");
+    let mut py_cmd = Command::new(resolve_python_exe());
     hide_window(&mut py_cmd);
     let py_ver = py_cmd
         .arg("--version")
@@ -137,7 +150,7 @@ pub fn inspect_sidecar_environment() -> SidecarEnvironmentStatus {
     let mut cv2_ok = false;
 
     if python_found {
-        let mut check_cmd = Command::new("python");
+        let mut check_cmd = Command::new(resolve_python_exe());
         hide_window(&mut check_cmd);
         if let Ok(out) = check_cmd
             .args([
@@ -245,7 +258,7 @@ pub async fn download_rvm_onnx_model() -> Result<String, String> {
 
 /// Installs lightweight Python vision dependencies (onnxruntime, opencv-python-headless, numpy)
 pub fn install_python_vision_deps() -> Result<String, String> {
-    let mut cmd = Command::new("python");
+    let mut cmd = Command::new(resolve_python_exe());
     hide_window(&mut cmd);
     let out = cmd
         .args([
@@ -521,7 +534,7 @@ pub fn run_vision_sidecar(
         "primaryColor": primary_color.unwrap_or("#38bdf8")
     });
 
-    let mut cmd = Command::new("python");
+    let mut cmd = Command::new(resolve_python_exe());
     hide_window(&mut cmd);
     let output = cmd
         .arg(&script)
@@ -633,7 +646,7 @@ pub fn run_local_transcription(
         "modelSize": model_size.unwrap_or("base"),
     });
 
-    let mut cmd = Command::new("python");
+    let mut cmd = Command::new(resolve_python_exe());
     hide_window(&mut cmd);
     let output = cmd
         .arg(&script)

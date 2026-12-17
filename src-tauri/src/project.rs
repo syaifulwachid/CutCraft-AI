@@ -192,6 +192,14 @@ pub struct Clip {
     pub muted: bool,
     pub speed: f64,
     pub opacity: f64,
+    #[serde(default)]
+    pub color_key_enabled: bool,
+    #[serde(default)]
+    pub color_key_color: Option<String>,
+    #[serde(default)]
+    pub color_key_similarity: Option<f64>,
+    #[serde(default)]
+    pub color_key_blend: Option<f64>,
     pub rotoscope_enabled: bool,
     pub gaze_correction_enabled: bool,
     pub overlay_text: Option<String>,

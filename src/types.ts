@@ -148,6 +148,10 @@ export interface Clip {
   muted: boolean;
   speed: number;
   opacity: number;
+  colorKeyEnabled?: boolean;
+  colorKeyColor?: string;
+  colorKeySimilarity?: number;
+  colorKeyBlend?: number;
   rotoscopeEnabled: boolean;
   gazeCorrectionEnabled: boolean;
   overlayText: string | null;
@@ -418,7 +422,7 @@ export interface LocalBrollItem {
 export interface StockBrollResult {
   id: string;
   title: string;
-  source: "pexels" | "pixabay";
+  source: "pexels" | "pixabay" | "unsplash" | "giphy" | "freesound" | "wikimedia";
   thumbnailUrl: string;
   downloadUrl: string;
   duration: number;
@@ -532,6 +536,9 @@ export interface AiSettings {
   requestTimeoutSec?: number;
   pexelsApiKey: string;
   pixabayApiKey: string;
+  unsplashApiKey?: string;
+  giphyApiKey?: string;
+  freesoundApiKey?: string;
   storageDir?: string;
 }
 

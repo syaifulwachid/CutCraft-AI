@@ -27,6 +27,161 @@ import { MotionGraphicsRenderer } from "./MotionGraphicsRenderer";
 import { findCutAt, hasRegions, mergeCuts, outputDuration, projectTimelineEnd, speedAt } from "../lib/regions";
 import { CursorOverlay, sampleSmoothedCursor } from "./CursorOverlay";
 
+function parseHexRgb(hex: string): [number, number, number] {
+  const clean = hex.replace("#", "").trim();
+  if (clean.length === 6) {
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    if (!Number.isNaN(r) && !Number.isNaN(g) && !Number.isNaN(b)) return [r, g, b];
+  }
+  return [0, 255, 0];
+}
+
+const ColorKeyLayer: React.FC<{
+  src: string;
+  isImage: boolean;
+  sourceTime: number;
+  isPlaying: boolean;
+  speed: number;
+  keyColor: string;
+  similarity: number;
+  blend: number;
+}> = ({ src, isImage, sourceTime, isPlaying, speed, keyColor, similarity, blend }) => {
+  const hiddenVideoRef = useRef<HTMLVideoElement | null>(null);
+  const hiddenImgRef = useRef<HTMLImageElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const vid = hiddenVideoRef.current;
+    if (!vid || isImage) return;
+    if (vid.src !== src) {
+      vid.src = src;
+      vid.load();
+    }
+    vid.playbackRate = Math.max(0.25, Math.min(4, speed || 1));
+    if (Math.abs((vid.currentTime || 0) - sourceTime) > (isPlaying ? 0.28 : 0.04)) {
+      try {
+        vid.currentTime = Math.max(0, sourceTime);
+      } catch {
+        // ignore seek before metadata
+      }
+    }
+    if (isPlaying) {
+      vid.play().catch(() => {});
+    } else {
+      vid.pause();
+    }
+  }, [src, isImage, sourceTime, isPlaying, speed]);
+
+  useEffect(() => {
+    let rafId = 0;
+    const [kr, kg, kb] = parseHexRgb(keyColor);
+    const sim = Math.max(0.01, Math.min(0.9, similarity));
+    const bl = Math.max(0, Math.min(0.8, blend));
+    const maxDist = 441.6729559; // sqrt(255^2 * 3)
+
+    const renderFrame = () => {
+      const canvas = canvasRef.current;
+      const sourceEl = isImage ? hiddenImgRef.current : hiddenVideoRef.current;
+      if (!canvas || !sourceEl) return;
+
+      const natW = isImage
+        ? (sourceEl as HTMLImageElement).naturalWidth
+        : (sourceEl as HTMLVideoElement).videoWidth;
+      const natH = isImage
+        ? (sourceEl as HTMLImageElement).naturalHeight
+        : (sourceEl as HTMLVideoElement).videoHeight;
+
+      if (natW > 0 && natH > 0) {
+        const targetW = Math.min(natW, 640);
+        const targetH = Math.max(2, Math.round((natH * targetW) / natW));
+        if (canvas.width !== targetW || canvas.height !== targetH) {
+          canvas.width = targetW;
+          canvas.height = targetH;
+        }
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        if (ctx) {
+          ctx.clearRect(0, 0, targetW, targetH);
+          ctx.drawImage(sourceEl, 0, 0, targetW, targetH);
+          try {
+            const imgData = ctx.getImageData(0, 0, targetW, targetH);
+            const data = imgData.data;
+            for (let i = 0; i < data.length; i += 4) {
+              const dr = data[i] - kr;
+              const dg = data[i + 1] - kg;
+              const db = data[i + 2] - kb;
+              const dist = Math.sqrt(dr * dr + dg * dg + db * db) / maxDist;
+              if (dist < sim) {
+                data[i + 3] = 0;
+              } else if (bl > 0 && dist < sim + bl) {
+                data[i + 3] = Math.round(((dist - sim) / bl) * data[i + 3]);
+              }
+            }
+            ctx.putImageData(imgData, 0, 0);
+          } catch {
+            // cross-origin fallback
+          }
+        }
+      }
+
+      if (isPlaying && !isImage) {
+        rafId = requestAnimationFrame(renderFrame);
+      }
+    };
+
+    const vid = hiddenVideoRef.current;
+    const onReady = () => renderFrame();
+    if (!isImage && vid) {
+      vid.addEventListener("loadeddata", onReady);
+      vid.addEventListener("seeked", onReady);
+    }
+    const img = hiddenImgRef.current;
+    if (isImage && img) {
+      img.addEventListener("load", onReady);
+    }
+
+    renderFrame();
+    return () => {
+      cancelAnimationFrame(rafId);
+      if (!isImage && vid) {
+        vid.removeEventListener("loadeddata", onReady);
+        vid.removeEventListener("seeked", onReady);
+      }
+      if (isImage && img) {
+        img.removeEventListener("load", onReady);
+      }
+    };
+  }, [src, isImage, sourceTime, isPlaying, keyColor, similarity, blend]);
+
+  return (
+    <>
+      {!isImage ? (
+        <video
+          ref={hiddenVideoRef}
+          crossOrigin="anonymous"
+          muted
+          playsInline
+          preload="auto"
+          className="hidden"
+        />
+      ) : (
+        <img
+          ref={hiddenImgRef}
+          src={src}
+          crossOrigin="anonymous"
+          alt=""
+          className="hidden"
+        />
+      )}
+      <canvas
+        ref={canvasRef}
+        className="absolute inset-0 w-full h-full object-contain pointer-events-none z-10"
+      />
+    </>
+  );
+};
+
 const WALLPAPER_GRADIENTS: Record<string, string> = {
   none: "#000000",
   midnight: "linear-gradient(135deg, #0f172a 0%, #1e1b4b 50%, #0c4a6e 100%)",
@@ -193,7 +348,7 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({ onVoiceoverRecorde
     [project.tracks]
   );
 
-  const activeVideoClip = useMemo(() => {
+  const { activeVideoClip, activeKeyedBrollClip } = useMemo(() => {
     const candidates = project.clips.filter(
       (c) =>
         (c.kind === "broll" || c.kind === "video") &&
@@ -201,9 +356,26 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({ onVoiceoverRecorde
         playhead >= c.startTime &&
         playhead < getClipEndTime(c)
     );
-    const broll = candidates.find((c) => c.kind === "broll");
-    return broll ?? candidates[0] ?? null;
+    const broll = candidates.find((c) => c.kind === "broll") ?? null;
+    const baseVideo = candidates.find((c) => c.kind === "video") ?? null;
+    if (broll && broll.colorKeyEnabled && baseVideo) {
+      return { activeVideoClip: baseVideo, activeKeyedBrollClip: broll };
+    }
+    return { activeVideoClip: broll ?? baseVideo ?? null, activeKeyedBrollClip: null };
   }, [project.clips, visibleTrackIds, playhead]);
+
+  const activeKeyedBrollAsset = useMemo(() => {
+    if (!activeKeyedBrollClip?.assetId) return null;
+    return project.assets.find((a) => a.id === activeKeyedBrollClip.assetId) ?? null;
+  }, [activeKeyedBrollClip, project.assets]);
+
+  const activeKeyedBrollSourceTime = useMemo(() => {
+    if (!activeKeyedBrollClip) return 0;
+    return (
+      activeKeyedBrollClip.sourceStart +
+      (playhead - activeKeyedBrollClip.startTime) * activeKeyedBrollClip.speed
+    );
+  }, [activeKeyedBrollClip, playhead]);
 
   const activeAsset = useMemo(() => {
     if (!activeVideoClip?.assetId) return null;
@@ -644,16 +816,43 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({ onVoiceoverRecorde
                   >
                     <video
                       ref={videoRef}
-                      style={{ display: showVideo ? "block" : "none" }}
+                      style={{
+                        display: showVideo ? "block" : "none",
+                        opacity: activeVideoClip?.colorKeyEnabled ? 0 : 1,
+                      }}
                       className="absolute inset-0 w-full h-full object-contain pointer-events-none"
                       playsInline
                       preload="auto"
                     />
-                    {showImage && activeAsset && (
+                    {showImage && activeAsset && !activeVideoClip?.colorKeyEnabled && (
                       <img
                         src={toMediaUrl(activeAsset.path)}
                         alt={activeAsset.name}
                         className="absolute inset-0 w-full h-full object-contain pointer-events-none"
+                      />
+                    )}
+                    {activeVideoClip?.colorKeyEnabled && activeAsset && (showVideo || showImage) && (
+                      <ColorKeyLayer
+                        src={toMediaUrl(activeAsset.path)}
+                        isImage={showImage}
+                        sourceTime={activeSourceTime}
+                        isPlaying={isPlaying}
+                        speed={activeVideoClip.speed}
+                        keyColor={activeVideoClip.colorKeyColor ?? "#00ff00"}
+                        similarity={activeVideoClip.colorKeySimilarity ?? 0.25}
+                        blend={activeVideoClip.colorKeyBlend ?? 0.1}
+                      />
+                    )}
+                    {activeKeyedBrollClip && activeKeyedBrollAsset && (
+                      <ColorKeyLayer
+                        src={toMediaUrl(activeKeyedBrollAsset.path)}
+                        isImage={activeKeyedBrollAsset.kind === "image"}
+                        sourceTime={activeKeyedBrollSourceTime}
+                        isPlaying={isPlaying}
+                        speed={activeKeyedBrollClip.speed}
+                        keyColor={activeKeyedBrollClip.colorKeyColor ?? "#00ff00"}
+                        similarity={activeKeyedBrollClip.colorKeySimilarity ?? 0.25}
+                        blend={activeKeyedBrollClip.colorKeyBlend ?? 0.1}
                       />
                     )}
                     {activeAsset?.cursorEvents && activeAsset.cursorEvents.length > 0 && showVideo && (

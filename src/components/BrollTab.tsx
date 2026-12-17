@@ -20,6 +20,7 @@ import {
   type YtdlpStatus,
   pickFolder,
   scanLocalBroll,
+  type StockProvider,
   searchStockBroll,
 } from "../lib/tauriBridge";
 import type { LocalBrollItem, StockBrollResult } from "../types";
@@ -50,7 +51,7 @@ export const BrollTab: React.FC<BrollTabProps> = ({
   const [sourceMode, setSourceMode] = useState<"local" | "stock" | "ytdlp">("local");
   const [localFolder, setLocalFolder] = useState("");
   const [localItems, setLocalItems] = useState<LocalBrollItem[]>([]);
-  const [stockProvider, setStockProvider] = useState<"pexels" | "pixabay">("pexels");
+  const [stockProvider, setStockProvider] = useState<StockProvider>("pixabay");
   const [stockItems, setStockItems] = useState<StockBrollResult[]>([]);
   const [ytUrl, setYtUrl] = useState("");
   const [ytStart, setYtStart] = useState("0");
@@ -99,10 +100,18 @@ export const BrollTab: React.FC<BrollTabProps> = ({
   const handleStockSearch = async () => {
     const q = brollSearchQuery.trim();
     if (!q) return;
-    const key = stockProvider === "pexels" ? aiSettings.pexelsApiKey : aiSettings.pixabayApiKey;
-    if (!key) {
+    const keyMap: Record<StockProvider, string> = {
+      pexels: aiSettings.pexelsApiKey ?? "",
+      pixabay: aiSettings.pixabayApiKey ?? "",
+      unsplash: aiSettings.unsplashApiKey ?? "",
+      giphy: aiSettings.giphyApiKey ?? "",
+      freesound: aiSettings.freesoundApiKey ?? "",
+      wikimedia: "",
+    };
+    const key = keyMap[stockProvider];
+    if (stockProvider !== "wikimedia" && !key) {
       setMessage(
-        `API key gratis ${stockProvider.toUpperCase()} belum diisi. Klik Settings untuk memasukkannya.`
+        `API key gratis ${stockProvider.toUpperCase()} belum diisi. Klik Set API Key untuk memasukkannya.`
       );
       return;
     }
@@ -124,8 +133,14 @@ export const BrollTab: React.FC<BrollTabProps> = ({
     setMessage(null);
     try {
       const savedPath = await downloadBroll(item.downloadUrl, item.title);
-      await onInsertBrollFile(savedPath);
-      setMessage(`B-Roll "${item.title}" berhasil diunduh & dipasang ke track V2!`);
+      if (item.source === "freesound") {
+        const atTime = useEditorStore.getState().playhead;
+        await onInsertAudioFile(savedPath, "track-sfx", atTime, 0.9);
+        setMessage(`SFX "${item.title}" berhasil diunduh & dipasang ke track SFX!`);
+      } else {
+        await onInsertBrollFile(savedPath);
+        setMessage(`B-Roll "${item.title}" berhasil diunduh & dipasang ke track V2!`);
+      }
     } catch (err) {
       setMessage(String(err));
     } finally {
@@ -300,30 +315,36 @@ export const BrollTab: React.FC<BrollTabProps> = ({
       {/* MODE 2: FREE STOCK (PEXELS / PIXABAY) */}
       {sourceMode === "stock" && (
         <div className="space-y-2.5">
-          <div className="flex items-center justify-between text-[10px]">
-            <div className="flex gap-1.5">
-              <button
-                onClick={() => setStockProvider("pexels")}
-                className={`px-2 py-1 rounded cursor-pointer ${
-                  stockProvider === "pexels"
-                    ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
-                    : "bg-[#151a28] text-slate-400"
-                }`}
-              >
-                Pexels
-              </button>
-              <button
-                onClick={() => setStockProvider("pixabay")}
-                className={`px-2 py-1 rounded cursor-pointer ${
-                  stockProvider === "pixabay"
-                    ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
-                    : "bg-[#151a28] text-slate-400"
-                }`}
-              >
-                Pixabay
-              </button>
+          <div className="flex items-center justify-between gap-2 text-[10px]">
+            <div className="flex flex-wrap gap-1">
+              {(
+                [
+                  { id: "pixabay", label: "Pixabay" },
+                  { id: "unsplash", label: "Unsplash" },
+                  { id: "giphy", label: "GIPHY" },
+                  { id: "freesound", label: "Freesound" },
+                  { id: "wikimedia", label: "Wikimedia" },
+                  { id: "pexels", label: "Pexels" },
+                ] as { id: StockProvider; label: string }[]
+              ).map((p) => (
+                <button
+                  key={p.id}
+                  onClick={() => {
+                    setStockProvider(p.id);
+                    setStockItems([]);
+                    setMessage(null);
+                  }}
+                  className={`px-2 py-1 rounded cursor-pointer ${
+                    stockProvider === p.id
+                      ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                      : "bg-[#151a28] text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  {p.label}
+                </button>
+              ))}
             </div>
-            <button onClick={onOpenSettings} className="text-sky-400 hover:underline cursor-pointer">
+            <button onClick={onOpenSettings} className="text-sky-400 hover:underline shrink-0 cursor-pointer">
               Set API Key
             </button>
           </div>

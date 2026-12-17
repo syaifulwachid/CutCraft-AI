@@ -176,6 +176,8 @@ export const RightStudioPanel: React.FC<RightStudioPanelProps> = ({
                         ? aiSettings.openaiModel
                         : aiSettings.provider === "anthropic"
                         ? aiSettings.anthropicModel
+                        : aiSettings.provider === "custom"
+                        ? aiSettings.customModel || "custom-model"
                         : aiSettings.geminiModel
                     })`}
               </span>
@@ -985,6 +987,106 @@ export const RightStudioPanel: React.FC<RightStudioPanelProps> = ({
                       tombol <strong>Speed</strong> di toolbar Timeline (region).
                     </p>
                   </div>
+
+                  {/* Color Key / Chroma Key (Hapus Background) */}
+                  {(selectedClip.kind === "video" || selectedClip.kind === "broll") && (
+                    <div className="pt-2 border-t border-[#1e2436] space-y-2">
+                      <label className="flex items-center justify-between cursor-pointer">
+                        <span className="text-[10px] uppercase text-slate-400 font-semibold">
+                          Color Key (Hapus Background)
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={!!selectedClip.colorKeyEnabled}
+                          onChange={(e) => {
+                            useEditorStore.getState().snapshot();
+                            updateClip(selectedClip.id, {
+                              colorKeyEnabled: e.target.checked,
+                              colorKeyColor: selectedClip.colorKeyColor ?? "#00ff00",
+                              colorKeySimilarity: selectedClip.colorKeySimilarity ?? 0.25,
+                              colorKeyBlend: selectedClip.colorKeyBlend ?? 0.1,
+                            });
+                          }}
+                          className="accent-emerald-500"
+                        />
+                      </label>
+                      {selectedClip.colorKeyEnabled && (
+                        <div className="space-y-2 p-2.5 rounded-lg bg-[#0c101a] border border-[#1e2638]">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[10px] text-slate-300">Warna Kunci</span>
+                            <div className="flex items-center gap-1">
+                              {[
+                                { label: "Hijau", hex: "#00ff00" },
+                                { label: "Hitam", hex: "#000000" },
+                                { label: "Biru", hex: "#0000ff" },
+                              ].map((preset) => (
+                                <button
+                                  key={preset.hex}
+                                  type="button"
+                                  onClick={() => updateClip(selectedClip.id, { colorKeyColor: preset.hex })}
+                                  className={`px-1.5 py-0.5 rounded text-[9px] border cursor-pointer ${
+                                    (selectedClip.colorKeyColor ?? "#00ff00").toLowerCase() === preset.hex
+                                      ? "bg-emerald-500/20 border-emerald-400 text-emerald-200"
+                                      : "bg-[#151b2a] border-[#26314a] text-slate-300 hover:border-slate-500"
+                                  }`}
+                                >
+                                  {preset.label}
+                                </button>
+                              ))}
+                              <input
+                                type="color"
+                                value={selectedClip.colorKeyColor ?? "#00ff00"}
+                                onChange={(e) => updateClip(selectedClip.id, { colorKeyColor: e.target.value })}
+                                className="w-6 h-5 rounded bg-transparent border border-[#26314a] cursor-pointer"
+                                title="Pilih warna background"
+                              />
+                            </div>
+                          </div>
+                          <div>
+                            <div className="flex justify-between text-[10px] mb-0.5">
+                              <span className="text-slate-400">Similarity (Toleransi)</span>
+                              <span className="font-mono text-emerald-300">
+                                {Math.round((selectedClip.colorKeySimilarity ?? 0.25) * 100)}%
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0.01}
+                              max={0.6}
+                              step={0.01}
+                              value={selectedClip.colorKeySimilarity ?? 0.25}
+                              onChange={(e) =>
+                                updateClip(selectedClip.id, { colorKeySimilarity: Number(e.target.value) })
+                              }
+                              className="w-full accent-emerald-500"
+                            />
+                          </div>
+                          <div>
+                            <div className="flex justify-between text-[10px] mb-0.5">
+                              <span className="text-slate-400">Blend (Kehalusan Tepi)</span>
+                              <span className="font-mono text-emerald-300">
+                                {Math.round((selectedClip.colorKeyBlend ?? 0.1) * 100)}%
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0.0}
+                              max={0.5}
+                              step={0.01}
+                              value={selectedClip.colorKeyBlend ?? 0.1}
+                              onChange={(e) =>
+                                updateClip(selectedClip.id, { colorKeyBlend: Number(e.target.value) })
+                              }
+                              className="w-full accent-emerald-500"
+                            />
+                          </div>
+                          <p className="text-[9px] text-slate-500">
+                            Tips: Taruh klip stopwatch/green screen di track <strong>B-Roll</strong> di atas video utama, lalu aktifkan Color Key.
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {/* Smart Auto-Zoom Keyframes */}
                   <div className="pt-2 border-t border-[#1e2436] space-y-2">

@@ -39,6 +39,12 @@ pub struct AiSettings {
     #[serde(default)]
     pub pixabay_api_key: String,
     #[serde(default)]
+    pub unsplash_api_key: String,
+    #[serde(default)]
+    pub giphy_api_key: String,
+    #[serde(default)]
+    pub freesound_api_key: String,
+    #[serde(default)]
     pub storage_dir: String,
 }
 
@@ -61,6 +67,9 @@ impl Default for AiSettings {
             request_timeout_sec: 90,
             pexels_api_key: String::new(),
             pixabay_api_key: String::new(),
+            unsplash_api_key: String::new(),
+            giphy_api_key: String::new(),
+            freesound_api_key: String::new(),
             storage_dir: String::new(),
         }
     }
@@ -580,12 +589,20 @@ pub async fn run_ai_chat(
             }
             msgs.push(serde_json::json!({ "role": "user", "content": user_message }));
 
-            let body = serde_json::json!({
-                "model": model_name,
-                "messages": msgs,
-                "response_format": { "type": "json_object" },
-                "temperature": 0.2
-            });
+            let body = if is_custom {
+                serde_json::json!({
+                    "model": model_name,
+                    "messages": msgs,
+                    "temperature": 0.2
+                })
+            } else {
+                serde_json::json!({
+                    "model": model_name,
+                    "messages": msgs,
+                    "response_format": { "type": "json_object" },
+                    "temperature": 0.2
+                })
+            };
 
             let endpoint = format!("{}/chat/completions", base_url);
             let mut req = client.post(&endpoint).json(&body);

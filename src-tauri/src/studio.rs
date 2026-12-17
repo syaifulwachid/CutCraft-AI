@@ -282,16 +282,17 @@ pub fn scan_local_broll_folder(folder_path: &str, query: Option<&str>) -> Result
     Ok(results)
 }
 
-/// Search free stock B-Roll via Pexels or Pixabay API (user's free API key)
+/// Search free stock B-Roll / GIF / Audio via Pexels, Pixabay, Unsplash, GIPHY, Wikimedia, or Freesound
 pub async fn search_stock_broll(
     provider: &str,
     api_key: &str,
     query: &str,
 ) -> Result<Vec<StockBrollResult>, String> {
-    if api_key.trim().is_empty() {
-        return Err(format!("Masukkan {} API key gratis terlebih dahulu.", provider));
+    if provider != "wikimedia" && api_key.trim().is_empty() {
+        return Err(format!("Masukkan {} API key gratis terlebih dahulu di Settings.", provider.to_uppercase()));
     }
     let client = reqwest::Client::builder()
+        .user_agent("CutCraftAI/0.1 (Desktop Video Editor)")
         .timeout(std::time::Duration::from_secs(15))
         .build()
         .map_err(|e| e.to_string())?;
@@ -330,6 +331,179 @@ pub async fn search_stock_broll(
                     width: f["width"].as_u64().unwrap_or(1280) as u32,
                     height: f["height"].as_u64().unwrap_or(720) as u32,
                 });
+            }
+        }
+        Ok(out)
+    } else if provider == "unsplash" {
+        let resp = client
+            .get("https://api.unsplash.com/search/photos")
+            .header("Authorization", format!("Client-ID {}", api_key.trim()))
+            .query(&[("query", query), ("per_page", "12")])
+            .send()
+            .await
+            .map_err(|e| format!("Unsplash error: {}", e))?;
+
+        if !resp.status().is_success() {
+            return Err(format!("Unsplash HTTP {}", resp.status()));
+        }
+        let val: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for p in val["results"].as_array().cloned().unwrap_or_default() {
+            let dl = p["urls"]["regular"]
+                .as_str()
+                .or_else(|| p["urls"]["full"].as_str())
+                .unwrap_or("");
+            if dl.is_empty() {
+                continue;
+            }
+            let title = p["alt_description"]
+                .as_str()
+                .or_else(|| p["description"].as_str())
+                .unwrap_or(query)
+                .to_string();
+            out.push(StockBrollResult {
+                id: p["id"].as_str().unwrap_or("unsplash").to_string(),
+                title,
+                source: "unsplash".to_string(),
+                thumbnail_url: p["urls"]["small"].as_str().unwrap_or(dl).to_string(),
+                download_url: dl.to_string(),
+                duration: 5.0,
+                width: p["width"].as_u64().unwrap_or(1920) as u32,
+                height: p["height"].as_u64().unwrap_or(1080) as u32,
+            });
+        }
+        Ok(out)
+    } else if provider == "giphy" {
+        let resp = client
+            .get("https://api.giphy.com/v1/gifs/search")
+            .query(&[("api_key", api_key.trim()), ("q", query), ("limit", "12")])
+            .send()
+            .await
+            .map_err(|e| format!("GIPHY error: {}", e))?;
+
+        if !resp.status().is_success() {
+            return Err(format!("GIPHY HTTP {}", resp.status()));
+        }
+        let val: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for g in val["data"].as_array().cloned().unwrap_or_default() {
+            let mp4 = g["images"]["original"]["mp4"]
+                .as_str()
+                .or_else(|| g["images"]["downsized_small"]["mp4"].as_str())
+                .unwrap_or("");
+            if mp4.is_empty() {
+                continue;
+            }
+            let thumb = g["images"]["fixed_width_still"]["url"]
+                .as_str()
+                .or_else(|| g["images"]["original_still"]["url"].as_str())
+                .unwrap_or("");
+            out.push(StockBrollResult {
+                id: g["id"].as_str().unwrap_or("giphy").to_string(),
+                title: g["title"].as_str().unwrap_or(query).to_string(),
+                source: "giphy".to_string(),
+                thumbnail_url: thumb.to_string(),
+                download_url: mp4.to_string(),
+                duration: 4.0,
+                width: g["images"]["original"]["width"]
+                    .as_str()
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(480),
+                height: g["images"]["original"]["height"]
+                    .as_str()
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(270),
+            });
+        }
+        Ok(out)
+    } else if provider == "freesound" {
+        let resp = client
+            .get("https://freesound.org/apiv2/search/text/")
+            .query(&[
+                ("query", query),
+                ("fields", "id,name,duration,previews"),
+                ("page_size", "12"),
+                ("token", api_key.trim()),
+            ])
+            .send()
+            .await
+            .map_err(|e| format!("Freesound error: {}", e))?;
+
+        if !resp.status().is_success() {
+            return Err(format!("Freesound HTTP {}", resp.status()));
+        }
+        let val: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for s in val["results"].as_array().cloned().unwrap_or_default() {
+            let url = s["previews"]["preview-hq-mp3"]
+                .as_str()
+                .or_else(|| s["previews"]["preview-lq-mp3"].as_str())
+                .unwrap_or("");
+            if url.is_empty() {
+                continue;
+            }
+            out.push(StockBrollResult {
+                id: s["id"].to_string(),
+                title: s["name"].as_str().unwrap_or(query).to_string(),
+                source: "freesound".to_string(),
+                thumbnail_url: String::new(),
+                download_url: url.to_string(),
+                duration: s["duration"].as_f64().unwrap_or(3.0),
+                width: 0,
+                height: 0,
+            });
+        }
+        Ok(out)
+    } else if provider == "wikimedia" {
+        let resp = client
+            .get("https://commons.wikimedia.org/w/api.php")
+            .query(&[
+                ("action", "query"),
+                ("generator", "search"),
+                ("gsrsearch", query),
+                ("gsrnamespace", "6"),
+                ("gsrlimit", "12"),
+                ("prop", "imageinfo"),
+                ("iiprop", "url|size|mime"),
+                ("iiurlwidth", "480"),
+                ("format", "json"),
+            ])
+            .send()
+            .await
+            .map_err(|e| format!("Wikimedia error: {}", e))?;
+
+        if !resp.status().is_success() {
+            return Err(format!("Wikimedia HTTP {}", resp.status()));
+        }
+        let val: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        if let Some(pages) = val["query"]["pages"].as_object() {
+            for (pid, page) in pages {
+                if let Some(info) = page["imageinfo"].as_array().and_then(|a| a.first()) {
+                    let mime = info["mime"].as_str().unwrap_or("");
+                    if !mime.starts_with("image/jpeg") && !mime.starts_with("image/png") && !mime.starts_with("video/") {
+                        continue;
+                    }
+                    let url = info["url"].as_str().unwrap_or("");
+                    if url.is_empty() {
+                        continue;
+                    }
+                    let thumb = info["thumburl"].as_str().unwrap_or(url);
+                    out.push(StockBrollResult {
+                        id: pid.clone(),
+                        title: page["title"]
+                            .as_str()
+                            .unwrap_or(query)
+                            .trim_start_matches("File:")
+                            .to_string(),
+                        source: "wikimedia".to_string(),
+                        thumbnail_url: thumb.to_string(),
+                        download_url: url.to_string(),
+                        duration: 5.0,
+                        width: info["width"].as_u64().unwrap_or(1280) as u32,
+                        height: info["height"].as_u64().unwrap_or(720) as u32,
+                    });
+                }
             }
         }
         Ok(out)
@@ -394,7 +568,7 @@ pub fn app_media_dir(subdir: &str) -> PathBuf {
     dir
 }
 
-/// Download a stock B-Roll URL directly into ~/Videos/CutCraftAI/broll/
+/// Download a stock B-Roll / Image / Audio URL directly into ~/Videos/CutCraftAI/broll/
 pub async fn download_broll_file(url: &str, filename_hint: &str) -> Result<String, String> {
     let dir = app_media_dir("broll");
     let safe_name: String = filename_hint
@@ -403,18 +577,48 @@ pub async fn download_broll_file(url: &str, filename_hint: &str) -> Result<Strin
         .take(36)
         .collect();
     let ts = chrono::Utc::now().timestamp();
-    let out_path = dir.join(format!("{}_{}.mp4", safe_name, ts));
 
     let client = reqwest::Client::builder()
+        .user_agent("CutCraftAI/0.1 (Desktop Video Editor)")
         .timeout(std::time::Duration::from_secs(120))
         .build()
         .map_err(|e| e.to_string())?;
 
-    let bytes = client
+    let resp = client
         .get(url)
         .send()
         .await
-        .map_err(|e| format!("Download failed: {}", e))?
+        .map_err(|e| format!("Download failed: {}", e))?;
+
+    let content_type = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_lowercase();
+
+    let url_l = url.to_lowercase();
+    let ext = if content_type.contains("image/jpeg") || content_type.contains("image/jpg") || url_l.contains(".jpg") || url_l.contains(".jpeg") {
+        "jpg"
+    } else if content_type.contains("image/png") || url_l.contains(".png") {
+        "png"
+    } else if content_type.contains("image/webp") || url_l.contains(".webp") {
+        "webp"
+    } else if content_type.contains("image/gif") || url_l.contains(".gif") {
+        "gif"
+    } else if content_type.contains("audio/mpeg") || content_type.contains("audio/mp3") || url_l.contains(".mp3") {
+        "mp3"
+    } else if content_type.contains("audio/wav") || url_l.contains(".wav") {
+        "wav"
+    } else if content_type.contains("video/webm") || url_l.contains(".webm") {
+        "webm"
+    } else {
+        "mp4"
+    };
+
+    let out_path = dir.join(format!("{}_{}.{}", safe_name, ts, ext));
+
+    let bytes = resp
         .bytes()
         .await
         .map_err(|e| format!("Read stream failed: {}", e))?;

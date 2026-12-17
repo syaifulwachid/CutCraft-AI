@@ -719,20 +719,46 @@ pub fn export_project_video(
         let start = bclip.start_time;
         let end = bclip.end_time();
 
+        let (ck_filter, pad_color, pix_fmt, ov_fmt) = if bclip.color_key_enabled {
+            let hex = bclip
+                .color_key_color
+                .as_deref()
+                .unwrap_or("#00ff00")
+                .trim()
+                .trim_start_matches('#');
+            let clean_hex = if hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit()) {
+                hex
+            } else {
+                "00ff00"
+            };
+            let sim = bclip.color_key_similarity.unwrap_or(0.25).clamp(0.01, 0.9);
+            let bl = bclip.color_key_blend.unwrap_or(0.10).clamp(0.0, 0.8);
+            (
+                format!(",format=rgba,colorkey=0x{}:{:.3}:{:.3}", clean_hex, sim, bl),
+                "0x00000000",
+                "rgba",
+                ":format=auto",
+            )
+        } else {
+            (String::new(), "black", "yuv420p", "")
+        };
+
         if *is_img {
             filter_parts.push(format!(
-                "[{}:v]scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2:black,format=yuv420p[{}]",
-                in_idx, w, h, w, h, br_label
+                "[{}:v]scale={}:{}:force_original_aspect_ratio=decrease{},pad={}:{}:(ow-iw)/2:(oh-ih)/2:color={},format={}[{}]",
+                in_idx, w, h, ck_filter, w, h, pad_color, pix_fmt, br_label
             ));
         } else {
+            let spd = if bclip.speed <= 0.05 { 1.0 } else { bclip.speed };
+            let pts_factor = 1.0 / spd;
             filter_parts.push(format!(
-                "[{}:v]trim=start={:.4}:end={:.4},setpts=PTS-STARTPTS+{:.4}/TB,scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2:black,fps={:.2},format=yuv420p[{}]",
-                in_idx, bclip.source_start, bclip.source_end, start, w, h, w, h, fps, br_label
+                "[{}:v]trim=start={:.4}:end={:.4},setpts=({:.4})*(PTS-STARTPTS)+{:.4}/TB,scale={}:{}:force_original_aspect_ratio=decrease{},pad={}:{}:(ow-iw)/2:(oh-ih)/2:color={},fps={:.2},format={}[{}]",
+                in_idx, bclip.source_start, bclip.source_end, pts_factor, start, w, h, ck_filter, w, h, pad_color, fps, pix_fmt, br_label
             ));
         }
         filter_parts.push(format!(
-            "[{}][{}]overlay=0:0:enable='between(t,{:.3},{:.3})':eof_action=pass[{}]",
-            current_v, br_label, start, end, next_v
+            "[{}][{}]overlay=0:0:enable='between(t,{:.3},{:.3})':eof_action=pass{}[{}]",
+            current_v, br_label, start, end, ov_fmt, next_v
         ));
         current_v = next_v;
     }

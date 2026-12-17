@@ -394,8 +394,10 @@ export async function scanLocalBroll(
   });
 }
 
+export type StockProvider = "pexels" | "pixabay" | "unsplash" | "giphy" | "freesound" | "wikimedia";
+
 export async function searchStockBroll(
-  provider: "pexels" | "pixabay",
+  provider: StockProvider,
   apiKey: string,
   query: string
 ): Promise<StockBrollResult[]> {

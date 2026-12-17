@@ -435,10 +435,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onSave, 
             </div>
           </div>
 
-          {/* Optional Free Stock B-Roll Keys */}
+          {/* Optional Free Stock B-Roll & Audio Keys */}
           <div className="p-4 rounded-xl bg-[#0d1019] border border-[#21293d] space-y-2.5 text-xs">
             <div className="font-semibold text-slate-200">
-              Free Stock B-Roll API Keys (Opsional)
+              Free Stock B-Roll, GIF & Audio SFX API Keys (Opsional)
             </div>
             <div className="grid grid-cols-2 gap-2.5">
               <div>
@@ -458,6 +458,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onSave, 
                   value={draft.pixabayApiKey ?? ""}
                   onChange={(e) => setDraft({ ...draft, pixabayApiKey: e.target.value })}
                   placeholder="pixabay key..."
+                  className="mt-1 w-full bg-[#151a28] border border-[#252e45] rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] text-slate-400">Unsplash Access Key (Foto HD Gratis)</label>
+                <input
+                  type="password"
+                  value={draft.unsplashApiKey ?? ""}
+                  onChange={(e) => setDraft({ ...draft, unsplashApiKey: e.target.value })}
+                  placeholder="unsplash access key..."
+                  className="mt-1 w-full bg-[#151a28] border border-[#252e45] rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] text-slate-400">GIPHY API Key (GIF & Stiker Gratis)</label>
+                <input
+                  type="password"
+                  value={draft.giphyApiKey ?? ""}
+                  onChange={(e) => setDraft({ ...draft, giphyApiKey: e.target.value })}
+                  placeholder="giphy key..."
+                  className="mt-1 w-full bg-[#151a28] border border-[#252e45] rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
+                />
+              </div>
+              <div className="col-span-2">
+                <label className="text-[10px] text-slate-400">Freesound API Key (Audio SFX Gratis)</label>
+                <input
+                  type="password"
+                  value={draft.freesoundApiKey ?? ""}
+                  onChange={(e) => setDraft({ ...draft, freesoundApiKey: e.target.value })}
+                  placeholder="freesound key..."
                   className="mt-1 w-full bg-[#151a28] border border-[#252e45] rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
                 />
               </div>
